@@ -242,7 +242,8 @@ class Checks(unittest.TestCase):
         with patch("processor.origin",return_value=base),patch("safety.Watch.cooldown"), \
                 patch("supervisor.mixed",side_effect=Stop("mixed error")), \
                 patch("processor.Processor.load",side_effect=load),self.assertRaisesRegex(Stop,"mixed error"):
-            with supervisor.standards(board,prepared) as chip:
+            with patch("baseline.backup",return_value={}),patch("baseline.capture",return_value={}), \
+                    supervisor.standards(board,prepared) as chip:
                 supervisor.run_cpu(board,"suite",self.path,prepared,
                                    lambda:main.scan(self.path,board,board.plan),chip)
         smu.q3_0x50_scale_f_vid_curve.assert_called_with(-9)

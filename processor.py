@@ -3,6 +3,7 @@ import configparser
 import hashlib
 import importlib.util
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -79,32 +80,81 @@ def library(root):
     return mod.Bc250Smu
 
 
-def origin():
-    """Nur Stock oder ein in diesem Boot erfolgreich angewendetes 3500-MHz-Profil."""
-    from linux import run
-    def prop(name):
-        return run("systemctl","show",SERVICE,"-p",name,"--value")
-    if prop("LoadState")=="not-found" and not CONF.exists():
-        return dict(mhz=STOCK,scale=0,profile="stock")
-    if (not CONF.is_file() or CONF.is_symlink() or CONF.stat().st_uid or CONF.stat().st_mode & 0o022
+def service_profile(unit, config, prop):
+    """Nur einen abgeschlossenen, nachvollziehbaren Aufruf des Upstream-Werkzeugs übernehmen."""
+    if (not config.is_file() or config.is_symlink() or config.stat().st_uid
+            or config.stat().st_mode & 0o022 or config.stat().st_size>65536
             or prop("LoadState")!="loaded" or prop("Result")!="success"
-            or prop("ExecMainStatus")!="0" or prop("SubState") not in ("dead","exited")
-            or int(prop("ExecMainStartTimestampMonotonic"))<=0
-            or "--apply "+str(CONF) not in prop("ExecStart")):
-        raise Stop("CPU profile / bc250-smu-oc")
-    # Keine nach dem Dienststart geänderte Datei als Nachweis des aktiven Profils akzeptieren.
-    uptime=float(Path("/proc/uptime").read_text().split()[0])
-    started=time.time()-uptime+int(prop("ExecMainStartTimestampMonotonic"))/1e6
-    if CONF.stat().st_mtime>started:
+            or prop("ExecMainStatus")!="0" or prop("ExecMainCode")!="1"
+            or prop("SubState") not in ("dead","exited")
+            or prop("NeedDaemonReload")!="no"):
+        raise Stop("CPU profile / "+unit)
+    # Nach Standby im Zweifel eine zu neue Konfiguration zurückweisen.
+    start=int(prop("ExecMainStartTimestampMonotonic"))
+    started=time.time()-float(Path("/proc/uptime").read_text().split()[0])+start/1e6
+    if start<=0 or config.stat().st_mtime>started:
         raise Stop("CPU config newer than service")
-    raw=CONF.read_bytes()
+    raw=config.read_bytes()
     cfg=configparser.ConfigParser(interpolation=None)
     cfg.read_string(raw.decode())
     f=cfg.getint("overclock","frequency")
     scale=cfg.getint("overclock","scale")
     if f!=STOCK or not MIN_SCALE<=scale<=0:
         raise Stop("CPU source MHz / scale")
-    return dict(mhz=f,scale=scale,profile=hashlib.sha256(raw).hexdigest())
+    return dict(mhz=f,scale=scale,profile=hashlib.sha256(raw).hexdigest(),
+                service=unit,config=str(config))
+
+
+def applied_path(command):
+    """Nur direkte Aufrufe mit genau einer Profil-Datei erkennen. Keine Shell ausführen."""
+    matches=re.findall(r"argv\[\]=([^;]+)",command)
+    if len(matches)!=1:
+        raise Stop("CPU ExecStart")
+    args=matches[0].split()
+    if args and re.fullmatch(r"python3(?:\.\d+)?",Path(args[0]).name):
+        args=args[1:]
+    if not args or Path(args[0]).name not in ("bc250-apply","bc250_apply.py"):
+        raise Stop("CPU apply tool")
+    if len(args)!=3 or args[1] not in ("--apply","-a"):
+        raise Stop("CPU apply arguments")
+    config=Path(args[2])
+    if not config.is_absolute() or ".." in config.parts or config.suffix!=".conf":
+        raise Stop("CPU config path")
+    return config
+
+
+def origin():
+    """Auch anders benannte, geladene BC250-Dienste prüfen. Fehlender Nachweis ist kein Stock-Beleg."""
+    from linux import run
+    units=run("systemctl","list-units","--type=service","--no-legend","--plain","--all","--no-pager")
+    names={SERVICE}
+    for line in units.splitlines():
+        if line.strip():
+            name=line.split()[0]
+            if (re.search(r"bc[-_]?250|cpu[-_]?(oc|uv|undervolt|overclock)|smu[-_]oc",name,re.I)
+                    and not re.search("fan|cool|cu-autotest|live-manager",name,re.I)):
+                names.add(name)
+    found=[]
+    for unit in sorted(names):
+        def prop(key):
+            return run("systemctl","show",unit,"-p",key,"--value")
+        if prop("LoadState")=="not-found":
+            continue
+        command=prop("ExecStart")
+        if unit!=SERVICE and not re.search(r"bc250[-_]apply|bc250[-_]detect|smu[-_]oc",command):
+            if re.search(r"cpu|overclock|undervolt|smu|[-_](oc|uv)\.",unit,re.I):
+                raise Stop("CPU controller / "+unit)
+            continue
+        config=applied_path(command)
+        found.append(service_profile(unit,config,prop))
+    if len(found)>1:
+        raise Stop("CPU / multiple profiles")
+    if found:
+        return found[0]
+    if CONF.exists() or CONF.is_symlink():
+        raise Stop("CPU config without verified service")
+    # Erst nach der separaten STOCK-Erklärung wird diese Annahme für einen Test verwendet.
+    return dict(mhz=STOCK,scale=0,profile="stock")
 
 
 class Processor:

@@ -44,7 +44,7 @@ The [planner](../core.py) ranks by CU count, then clock. The [Linux adapter](../
 </details>
 
 - **2 – Temperatures**. Verify plausible CPU (`Tctl`) and GPU (`edge`) readings. Stop if missing. Single tests stop at 80 °C CPU or 75 °C GPU.
-- **1 – System check**. Resolve errors first. Verify 24 active CUs and a usable TT profile up to its maximum clock.
+- **1 – System check**. Resolve errors first. With custom CPU undervolting, look for “CPU profile detected” and `Backup SHA256 OK`.
 - **3 – Reference** starts real load after confirmation with `YES` (German `JA`). Check for `PASS` with **14**. Investigate any other result first.
 - **24 – Complete run** tests CPU undervolting, extra CUs, GPU clocks and combined load. **8** runs GPU tests only. **23** is optional CPU overclocking.
 - **14 – Results**. Use **25** to run a passing combined profile under supervision until `Ctrl+C`. Installation is never automatic.
@@ -73,7 +73,7 @@ Read **9** and **14**. Resolve the cause of a crash lock first. Use **19**, **18
 
 | No. | Menu | Input and effect |
 | --- | --- | --- |
-| 1 | Check system | Reads registers, downloads test scripts and backs up TT settings. Resolve errors before applying load. |
+| 1 | Check system | Detects initial settings and backs up supported profiles without applying load or changing clocks. |
 | 2 | Show temperature channels | Shows sensor paths, readings and limits without load or root privileges. |
 | 3 | 24-CU reference at 1500 MHz | Test the active 24 CUs for at least 60 seconds. |
 | 4 | Quick scan | Tests individual WGPs and combinations at 1500 MHz with a 30-second final load. |
@@ -109,8 +109,10 @@ Each WGP contains two compute units (CUs). The mask selects active WGPs. TT mean
 
 **Requirements.** Options 22–25 require `/usr/bin/stress-ng` with `--verify`. On Bazzite, review the transaction proposed by `rpm-ostree install stress-ng` before proceeding. Reboot and check **1**. The first CPU access downloads ten SHA-256-verified Python modules from [bc250-collective](https://github.com/bc250-collective/bc250_smu_oc/tree/17294cb495cf80bbd27254c711af4742c979d951). Resolve blocked PCI access, competing SMU controllers or missing sensors before testing. Keep protections enabled.
 
-1. **Baseline** · All tests require 24 active CUs and begin with a GPU cap of 1500 MHz. The manager uses [TT default points](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/default-config.toml) within 1000–2000 MHz, including 800 mV at 1500 MHz from the next higher point. Custom clock and voltage points are excluded from the baseline. The original TOML is backed up. BIOS, CPU core count and fan control remain unchanged.
-2. **Check the CPU** · Type `STOCK` only for an unmodified CPU. For a custom profile, the supported setup requires `/etc/bc250-smu-oc.conf` and a successful service start at 3500 MHz. Compare the displayed scale with the active profile before typing `PROFILE` (German `PROFIL`). A single voltage reading is insufficient. The manager temporarily sets scale 0 and restores the original parameters at the end. Keep competing control tools closed and avoid manual changes during testing.
+1. **Baseline** · Compatible extra CUs are temporarily reset. Initial load uses 24 CUs with a GPU cap of 1500 MHz. The manager uses [TT default points](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/default-config.toml) within 1000–2000 MHz, including 800 mV at 1500 MHz from the next higher point. Custom clock and voltage points are excluded from the baseline. The original TOML is backed up. BIOS, CPU core count and fan control remain unchanged.
+2. **CPU profile and backup** · Option **1** detects supported 3500 MHz profiles using a successful systemd invocation of `bc250-apply` or `bc250_apply.py` during this boot. Check the service, file and scale. Confirm the test with `YES`. Without a verified profile, `STOCK` is for an unmodified CPU only. Stop for custom scripts, ambiguous profiles or manual changes. Instantaneous voltage does not identify the curve.
+
+   Before changes, the manager verifies files under `/var/lib/bc250-cu-autotest/Sicherungen/`. The backup covers TT, any detected CPU configuration, Linux clock limits, governor names and GPU registers. Unchanged backups are reused. After testing or `Ctrl+C`, the manager restores its changes and compares files, CPUFreq settings and registers. The SMU does not expose direct readback of scale. After a hard lock reboot and inspect **9**. Saved tuning values are never blindly replayed at startup.
 3. **CPU undervolting** · Begin at 3500 MHz and scale 0. Decrease by two scale units at a time down to −18. Scale is a curve coefficient, not mV. Each point runs for 30 seconds. The daily candidate with two units of margin runs for at least 15 minutes. Reported VID and active core clocks are checked. Measured VID at or above 1250 mV stops the test. This provides no electrical voltage clamp.
 4. **Temperature** · Both sensors stay active. At 78 °C CPU or an early critical rise during CPU-only load, the workload stops early. After cooling, 3400, 3300 and 3200 MHz are tried only if supported by [CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html). Each step restarts from scale 0. Original Linux caps are restored. No target below 3200 MHz is allowed. Idle clocks can be lower. Missing support, inconsistent readings or actual limit violations stop the run.
 5. **Option 24** · The verified CPU undervolt stays active. At 1500 MHz, the program tests 24 CUs, individual WGPs and a progressively larger group. Higher GPU stages only use passing units. A failing higher reference falls back to a passing stage. Three consecutive verification errors stop the run. Where possible, the manager retests 50 MHz below the best mask’s peak clock, then tests GPU undervolting and at least 15 minutes of concurrent CPU and GPU load. A failed mixed test blocks combined approval.
@@ -191,7 +193,7 @@ Finish running tests and any planned resume before changing versions. Save resul
 
 ## Validation · 01.01.2027
 
-Beta 0.4 adds CPU tests, temperature headroom and monitored operation. Direct commands still run once. Beta 0.3 reports remain readable. Resuming or applying results requires the same program version as the test. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
+Beta 0.41 detects supported profiles and verifies backups before changing test settings. Direct commands still run once. Beta 0.4 reports remain readable. Resuming or applying results requires the same program version as the test. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
 
 </details>
 

@@ -6,6 +6,7 @@ import os
 import threading
 import time
 import processor as cpu
+import baseline
 from core import VERSION, Stop, Demo
 from safety import Watch
 from runs import save_json, stamp
@@ -95,67 +96,92 @@ def simulate(action,path,gpu_scan=None):
 def prepare(board, action, root, de):
     """Vor dem ersten Schreibzugriff den Ausgangszustand explizit klären."""
     from linux import run
-    board.check_stock()
     if action in CPU_ACTIONS:
         if not os.access("/usr/bin/stress-ng",os.X_OK):
             raise Stop("stress-ng")
         run("/usr/bin/stress-ng","--version")
     base=cpu.origin()
-    print("CPU MHz / scale",base)
-    print("24 CU · GPU 1500 MHz / TT · CPU 3500 MHz / Scale 0")
+    if base["profile"]!="stock":
+        print(base["service"],base["config"],base["mhz"],"MHz | scale",base["scale"])
+    print(f"{2*sum(x.bit_count() for x in board.original[:4])} CU -> 24 CU · GPU 1500 MHz / TT · CPU 3500 MHz / Scale 0")
     if base["profile"]=="stock":
-        text=("Nur bei unveränderter CPU ab Werk STOCK eingeben. Bei eigenem UV abbrechen. "
-              if de else "Type STOCK only for a stock CPU. Cancel for custom undervolting. ")
-        token="STOCK"
+        text=("Kein belegtes CPU-Profil. Nur bei unveränderter CPU STOCK eingeben. Bei eigenem UV abbrechen. "
+              if de else "No verified CPU profile. Type STOCK only for a stock CPU. Cancel for custom undervolting. ")
+        if input(text+"> ")!="STOCK":
+            raise Stop("CPU source")
     else:
-        text=("Temporär CPU-UV aufheben. Nur bei diesem aktiven Profil PROFIL eingeben. "
-              if de else "Temporarily reset CPU UV. Type PROFILE only if this exact profile is active. ")
-        token="PROFIL" if de else "PROFILE"
-    if input(text+"> ")!=token:
-        raise Stop("CPU source")
+        print("CPU-Profil erkannt. Temporäre Rückstellung mit Sicherung." if de else
+              "CPU profile detected. Temporary reset with backup.")
     factory=cpu.library(root) if action in CPU_ACTIONS or base["profile"]!="stock" else None
     return base,factory
 
 
 @contextmanager
-def standards(board, prepared):
+def standards(board, prepared, action=None):
     """Tests bei 24 CU und 3500 MHz beginnen. Bei unbekanntem CPU-Zustand keine Änderung."""
     base,factory=prepared
-    if cpu.origin()!=base:
-        raise Stop("CPU profile changed")
-    board.check_stock()
+    interrupted=None
     watch=Watch(board)
     watch.phase("single")
     with watch:
         board.guard()
         watch.cooldown()
-        smu=factory(use_flock=True) if factory else None
-        chip=cpu.Processor(board,base,smu) if smu else None
+        import linux
+        if cpu.origin()!=base:
+            raise Stop("CPU profile changed")
+        before=baseline.backup(board,base,linux.ROOT)
+        if action:
+            import sentinel
+            sentinel.begin(action)
         try:
-            if smu and not smu.check_test_message():
-                raise Stop("SMU")
-            board.clock(cpu.GPU_START)
-            if chip and base["profile"]!="stock":
-                # Die bestehende UV-Kurve nur temporär auf Scale 0 setzen.
-                chip.dirty=True
-                chip.stock_boost()
-                smu.q3_0x50_scale_f_vid_curve(0)
-                smu.disable_extra_cpu_gpu_voltage(False)
-            if chip:
-                chip.sample()
-                board.watch.cpu_reader=chip.sample
-            yield chip
+            with baseline.stock_mask(board):
+                with standard_clocks(board,base,factory) as chip:
+                    try:
+                        yield chip
+                    except KeyboardInterrupt as exc:
+                        # Erst nach überprüfter Rückstellung die Sperre freigeben.
+                        interrupted=exc
         finally:
-            board.watch.cpu_reader=None
+            # Auch nach einem Fehler nur tatsächlich rücklesbare Werte bestätigen.
+            if cpu.origin()!=base or baseline.capture(board,base)!=before:
+                raise Stop("STOP / rollback mismatch / 9")
+        print("CPU config / CPUFreq / TT / GPU readback OK",flush=True)
+    if action:
+        sentinel.finish()
+    if interrupted:
+        raise interrupted
+
+
+@contextmanager
+def standard_clocks(board,base,factory):
+    """CPU-Kurvenwert aus dem erkannten Profil wieder anwenden. Kein SMU-Scale-Getter vorhanden."""
+    smu=factory(use_flock=True) if factory else None
+    chip=cpu.Processor(board,base,smu) if smu else None
+    try:
+        if smu and not smu.check_test_message():
+            raise Stop("SMU")
+        board.clock(cpu.GPU_START)
+        if chip and base["profile"]!="stock":
+            # Die bestehende UV-Kurve nur temporär auf Scale 0 setzen.
+            chip.dirty=True
+            chip.stock_boost()
+            smu.q3_0x50_scale_f_vid_curve(0)
+            smu.disable_extra_cpu_gpu_voltage(False)
+        if chip:
+            chip.sample()
+            board.watch.cpu_reader=chip.sample
+        yield chip
+    finally:
+        board.watch.cpu_reader=None
+        try:
+            if chip:
+                chip.restore()
+        finally:
             try:
-                if chip:
-                    chip.restore()
+                board.restore()
             finally:
-                try:
-                    board.restore()
-                finally:
-                    if smu:
-                        smu.close()
+                if smu:
+                    smu.close()
 
 
 def validated_live(board,path,base):

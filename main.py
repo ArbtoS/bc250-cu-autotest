@@ -332,6 +332,8 @@ def main():
     import sentinel
     action=args.action
     if action in ("last","report","unlock"):
+        if (hw.ROOT/"last-backup.json").exists():
+            print("Backup",hw.ROOT/"Sicherungen"/json.loads((hw.ROOT/"last-backup.json").read_text())["folder"])
         for marker in (sentinel.PENDING,sentinel.FAULT,hw.MARK,hw.ROOT/"live-pending",hw.ROOT/"curve-pending"):
             if marker.exists():
                 print(marker.name,marker.read_text())
@@ -404,14 +406,12 @@ def main():
         board=hw.Board(plan)
         print(tr("CPU-Experiment. Dauerhafter Hardwaredefekt möglich. Kein CPU-Autostart.",
                  "Experimental CPU changes can permanently damage hardware. No CPU autostart."))
-        confirm(action)
         prepared=supervisor.prepare(board,action,hw.ROOT,DE)
+        confirm(action)
         if action=="cpu-live":
             supervisor.validated_live(board,path,prepared[0])
-        sentinel.begin(action)
-        with supervisor.standards(board,prepared) as chip:
+        with supervisor.standards(board,prepared,action) as chip:
             supervisor.run_cpu(board,action,path,prepared,lambda:scan(path,board,plan),chip)
-        sentinel.finish()
         return
     saved = None
     if action in ("apply","persist","resume","accept-curve"):
@@ -442,12 +442,17 @@ def main():
         print(tr("Kombitest-Voraussetzungen","Combined test prerequisites"),hw.tune_status(board))
         import processor
         print("stress-ng",os.access("/usr/bin/stress-ng",os.X_OK))
-        try:
-            print("CPU",processor.origin())
-            print("CPUFreq MHz",[f for f in range(processor.STOCK-processor.DOWN,processor.FLOOR-1,-processor.DOWN)
-                                 if processor.Cap().supported(f)])
-        except (Stop,ValueError,OSError) as exc:
-            print("CPU STOP",exc)
+        import baseline
+        base=processor.origin()
+        if base["profile"]=="stock":
+            print(tr("Kein belegtes CPU-Profil. Werkszustand unbekannt. Bei eigenem UV nicht testen.",
+                     "No verified CPU profile. Stock state unknown. Do not test with custom UV."))
+        else:
+            print(tr("CPU-Profil erkannt","CPU profile detected"),base["service"],
+                  base["mhz"],"MHz | scale",base["scale"],base["config"])
+            baseline.backup(board,base,hw.ROOT)
+        print("CPUFreq MHz",[f for f in range(processor.STOCK-processor.DOWN,processor.FLOOR-1,-processor.DOWN)
+                             if processor.Cap().supported(f)])
         print("OK | "+tr("Lesetest. Schreibzugriff ungeprüft.","Read test. Writes unverified."))
         return
     if action=="undo-curve":
@@ -505,7 +510,6 @@ def main():
         else:
             sentinel.start_live(board,best["mask"])
         return
-    board.check_stock()
     print({k:v for k,v in plan.items() if k not in ("source","clocks") or
            (k=="clocks" and plan["mode"] not in ("reference","long"))})
     if plan.get("source"):
@@ -515,20 +519,10 @@ def main():
     if plan.get("tune"):
         print(tr("TT wird zeitweise gestoppt. Feste GPU-Werte, danach Absenkung bis 40 mV. Kein automatisches Speichern in /etc.",
                  "TT stops temporarily. Fixed GPU settings, then up to 40 mV reduction. No automatic write to /etc."))
-    confirm(action)
     prepared=supervisor.prepare(board,action,hw.ROOT,DE)
-    sentinel.begin(action)
-    with supervisor.standards(board,prepared):
-        try:
-            scan(path,board,None if saved else plan)
-        except BaseException:
-            if path.exists():
-                state=json.loads(path.read_text())
-                if (not state.get("rollback_pending") and not state.get("active")
-                        and state.get("abort") and prepared[0]["profile"]=="stock"):
-                    sentinel.finish()
-            raise
-    sentinel.finish()
+    confirm(action)
+    with supervisor.standards(board,prepared,action):
+        scan(path,board,None if saved else plan)
 
 
 if __name__=="__main__":

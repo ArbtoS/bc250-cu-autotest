@@ -5,7 +5,7 @@ import os
 import time
 from pathlib import Path
 
-VERSION = "Beta 0.21"
+VERSION = "Beta 0.22"
 CLOCKS = [1500, 1700, 1850, 2000]
 LIMITS = [90, 85]  # CPU und GPU Edge in °C
 # Mindestdauer der ALU-Last in Sekunden. Im Abschlusstest laufen beide Pipelines wiederholt.

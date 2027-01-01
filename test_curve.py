@@ -205,10 +205,28 @@ class CurveTests(unittest.TestCase):
             with self.assertRaisesRegex(Stop,"THERMAL"):
                 self.hw.check_limits(dict(cpu=cpu,gpu=gpu))
 
+    def test_guard_only_checks_governors_and_sensors(self):
+        board=linux.Board.__new__(linux.Board)
+        board.fixed=None
+        board.watch=None
+        board.sample=Mock()
+        with patch("linux.run",return_value="active") as run,patch("linux.active",return_value=False) as active:
+            board.guard()
+            run.assert_called_once_with("systemctl","show","-p","ActiveState","--value",linux.TT+".service")
+            self.assertEqual([x.args[0] for x in active.call_args_list],linux.CONFLICTS)
+            board.sample.assert_called_once()
+
+    def test_boot_dependencies(self):
+        board=Mock(info={"toml":"test"},manager="manager")
+        unit=self.folder/"test.service"
+        with patch("linux.UNIT",unit),patch("linux.MARK",self.folder/"mark"),patch("linux.COPY",self.folder/"bridge"),patch("linux.run"):
+            linux.install(board,[7]*4)
+        deps=[line for line in unit.read_text().splitlines() if line.startswith(("Requires=","Requisite=","After=","Wants="))]
+        self.assertEqual(deps,["After="+linux.TT+".service","Requires="+linux.TT+".service"])
+
     def test_controller_conflict(self):
         board=linux.Board.__new__(linux.Board)
         board.fixed=(1500,800)
-        board.fan_unit=None
         board.watch=Watch(self.hw)
         with patch("linux.run",return_value="active"),patch("linux.active",return_value=True):
             with self.assertRaisesRegex(Stop,"governor"):

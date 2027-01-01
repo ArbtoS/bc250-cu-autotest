@@ -4,7 +4,7 @@
 
 ## Before testing
 
-Use Python 3.11+, Bash, systemd, one AMDGPU render node on PCI device 1002:13fe on bus 01, UMR, libdrm, Mesa with RadeonSI, EGL and Vulkan, an active TT service and effective cooling. A running fan service does not prove actual fan rotation. Check cooling locally and close GPU applications. The first check downloads three SHA-256 verified scripts, saves the TOML under `/var/lib/bc250-cu-autotest` and reads registers. The application leaves the kernel, BIOS, Secure Boot, TPM, IOMMU and CPU voltage alone.
+Use Python 3.11+, Bash, systemd, one AMDGPU render node on PCI device 1002:13fe on bus 01, UMR, libdrm, Mesa with RadeonSI, EGL and Vulkan, an active TT service and effective cooling. Check cooling locally and close GPU applications. The first check downloads three SHA-256 verified scripts, saves the TOML under `/var/lib/bc250-cu-autotest` and reads registers. The application leaves the kernel, BIOS, Secure Boot, TPM, IOMMU and CPU voltage alone.
 
 On Bazzite review missing packages and the proposed transaction before layering packages. Possible host packages follow.
 
@@ -14,14 +14,6 @@ sudo rpm-ostree install --allow-inactive umr pciutils gcc glslang vulkan-headers
 ```
 
 Reboot only after successful staging and repeat the check. Stop if packages are unavailable, UMR is blocked, the governor differs or sensor data is unreliable. Package availability on the target image is unconfirmed. Keep security features enabled. The scan requires Secure Boot and an identity group. Detected boot profiles from this project or the original manager block testing. Check any other local startup scripts separately.
-
-## Fan control and sensor comparison
-
-The test requires no specific fan service. Before testing, verify that hardware, firmware or software cooling remains effective while TT is stopped. The manager does not write PWM settings. Independent temperature limits always apply. If bc250-fancurve.service is active, the scan additionally monitors its state. A failed service or an enabled but stopped service blocks testing. An absent service or a deliberately disabled inactive service is allowed.
-
-Run `./start.sh fan-check` to compare temperature paths without GPU load, UMR or TT. Supply another service name to inspect it, for example `./start.sh fan-check fancontrol.service`. This selection only affects the comparison. Reading process information may require sudo. For six seconds the tool samples open temperature files held by the service and its direct children. Only known sensor names from recognizable scripts are shown. A matching path proves that a channel was open. It cannot prove how the controller uses the value. Brief reads, other interfaces and dynamic paths may escape detection. An unverified result does not imply a mismatch.
-
-New boot profiles require the detected fan service only if it was active during installation. They do not start it. Updates leave installed boot profiles untouched. To replace one, use `remove` and confirm the new profile after a fresh full scan.
 
 ## Select commands as needed
 
@@ -48,7 +40,7 @@ The following applies to quick and full. Quick uses 1500 MHz and a 30-second fin
 An independent monitor samples both channels roughly every 250 ms during tests, clock transitions, pauses and rollback. An error, changed mapping, limit violation or more than two seconds without a sample stops the test. The terminal displays temperatures, frequency and voltage during load. The report includes peaks. [Eight-core telemetry](https://github.com/higorprado/bc250-8core-telemetry-report) can give misleading per-core readings. The test uses neither these values nor a maximum across all sensors. Extra channels such as VRAM and hotspot have no separate cut-off here. A frozen kernel or a killed process can prevent software monitoring. Keep independent fan control running.
 
 1. Try `./start.sh tune --dry-run` without hardware. Then run `./start.sh sensors` and `./start.sh check`. The combined test requires an enabled TT service, compatible safe-points TOML and VDDGFX telemetry. Only a live test can verify write support.
-2. Run `./start.sh tune`. Only this mode temporarily stops TT. The WGP scan uses the existing voltage for each frequency according to the [TT source](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/src/main.rs) and the GPU pp_od_clk_voltage interface. TT cannot throttle while stopped. Fan control remains active. Keep other clock tools closed.
+2. Run `./start.sh tune`. Only this mode temporarily stops TT. The WGP scan uses the existing voltage for each frequency according to the [TT source](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/src/main.rs) and the GPU pp_od_clk_voltage interface. TT cannot throttle while stopped. Keep other clock tools closed.
 3. With the best passing mask the tool also checks intermediate points between the starting and target clock. It reduces voltage in 10 mV steps by up to 40 mV. A calculation error ends the search at that point. It retests the last passing value with 10 mV headroom up to the original voltage. These are experimental parameters. Missing telemetry or a median deviation above 8 mV or 3% frequency under load stops the run.
 4. TT then checks the temporary draft under varying loads for at least 15 minutes. Its maximum frequency is that of the best WGP mask. Points below the starting frequency remain unchanged. The draft is stored at `/var/lib/bc250-cu-autotest/state.draft.toml`. Normal completion restores the original mask and governor. The test leaves the original TOML untouched.
 5. Review `./start.sh report`. Only a confirmed `./start.sh accept-curve` replaces the TOML and restarts TT. The safe-point table is regenerated and may lose comments. WGP activation requires separate confirmation. After a combined scan, `apply` and `persist` require the tested curve. To revert, use `remove` if necessary, then `stock` and `./start.sh undo-curve`. Rollback checks the backup and refuses to overwrite subsequent manual changes.
@@ -72,4 +64,4 @@ To uninstall, remove the service, use `recover` if necessary, restore 24 CUs and
 
 ## Validation · 01.01.2027
 
-Beta 0.21 adds sensor comparison and makes the fan service optional. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](https://github.com/ArbtoS/bc250-cu-autotest#english) for sources and licence.
+Beta 0.22 reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use “remove” and optionally “persist” after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](https://github.com/ArbtoS/bc250-cu-autotest#english) for sources and licence.

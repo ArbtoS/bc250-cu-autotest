@@ -29,7 +29,8 @@ STOCK = 3500  # MHz, nur nach expliziter Bestätigung des Ausgangszustands
 MAX_CLOCK = 3600  # MHz, absichtlich kleine erste OC-Reihe
 STEP = 25  # MHz je Versuch
 SCALE_STEP = 2
-DEPTH = 18  # maximale zusätzliche Absenkung in Scale-Einheiten
+UV_TARGET = 1000  # mV, Ziel der höchsten gemeldeten Last-VID je Suchstufe
+STALL_STEPS = 3  # Ohne neue niedrigere VID nicht blind bis zum Scale-Limit weitersuchen.
 MIN_SCALE = -50  # Untergrenze der verwendeten Upstream-Version
 VID_STOP = 1250  # mV gemessene VID, keine elektrische Begrenzung
 OC_START = 1125  # mV maximal vor der ersten Takterhöhung
@@ -280,12 +281,27 @@ def search_at(target,base,oc,test):
     """Nach jedem Punkt neu messen. OC nur nach belegter Absenkung, mit separater Reserve."""
     scale=base["scale"]
     initial=test(target,scale,"reference",SHORT)
+    if initial["vid"]<=UV_TARGET:
+        # Keine weitere Absenkung und keine Freigabe ohne nachgewiesenen UV-Schritt.
+        raise Stop("CPU reference already at UV target")
     last=initial
-    for s in range(scale-SCALE_STEP,max(MIN_SCALE,scale-DEPTH)-1,-SCALE_STEP):
+    best_vid=initial["vid"]
+    stagnant=0
+    for s in range(scale-SCALE_STEP,MIN_SCALE-1,-SCALE_STEP):
         current=test(target,s,"uv",SHORT)
         if current is None:
             break
         last=current
+        if current["vid"]<=UV_TARGET:
+            break
+        # Eine einzelne identische VID kann durch die Messauflösung entstehen.
+        if current["vid"]<best_vid:
+            best_vid=current["vid"]
+            stagnant=0
+        else:
+            stagnant+=1
+            if stagnant>=STALL_STEPS:
+                raise Stop("CPU UV / VID stalled")
     # Zwei Scale-Einheiten Abstand zur niedrigsten bestandenen Kurve.
     reserve=min(scale,last["scale"]+SCALE_STEP)
     if reserve>=scale:
@@ -294,7 +310,7 @@ def search_at(target,base,oc,test):
     if uv["vid"]>=initial["vid"]:
         raise Stop("CPU UV readback")
     peak=uv
-    if oc and last["scale"]==max(MIN_SCALE,scale-DEPTH) and reserve<=-12 and uv["vid"]<=OC_START:
+    if oc and last["vid"]<=UV_TARGET and reserve<=-12 and uv["vid"]<=OC_START:
         for clock in range(STOCK+STEP,MAX_CLOCK+1,STEP):
             if peak["vid"]+50>=VID_STOP:
                 break
@@ -303,4 +319,6 @@ def search_at(target,base,oc,test):
                 break
             peak=result
     daily=test(max(target,peak["mhz"]-STEP),reserve,"daily",LONG)
+    if daily["mhz"]<=STOCK and daily["vid"]>=initial["vid"]:
+        raise Stop("CPU daily UV readback")
     return dict(reference=initial,minimum=last,peak=peak,daily=daily)

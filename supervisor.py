@@ -20,6 +20,10 @@ def show(record):
     print("CPU",record.get("action"),record.get("started"),record.get("status"))
     for label,point in record.get("result",{}).items():
         print(f"{label}: {point['mhz']} MHz | scale {point['scale']} | VID max {point['vid']} mV")
+    if record.get("uv_target_mv") and record.get("result"):
+        target=record["uv_target_mv"]
+        vid=record["result"]["minimum"]["vid"]
+        print("CPU UV | VID max",vid,"≤" if vid<=target else ">",target,"mV")
     if record.get("thermal_backoff"):
         print("CPU °C backoff",[row["mhz"] for row in record["thermal_backoff"]])
     if record.get("fallback"):
@@ -81,7 +85,7 @@ def simulate(action,path,gpu_scan=None):
             return None
         return dict(mhz=f,scale=s,vid=1180+s*5+(f-cpu.STOCK)//2)
     result=cpu.search(dict(scale=0),action=="cpu-oc",test)
-    data=dict(action=action,started=stamp(),status="SIMULATION",result=result)
+    data=dict(uv_target_mv=cpu.UV_TARGET,action=action,started=stamp(),status="SIMULATION",result=result)
     if action=="suite":
         show(data)
         gpu_scan()
@@ -219,7 +223,7 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
         saved_steps=previous["steps"]
     else:
         save_json(file,dict(status="PENDING"))
-    data=dict(action=action,source=signature,started=stamp(),status="PENDING",steps=[])
+    data=dict(uv_target_mv=cpu.UV_TARGET,action=action,source=signature,started=stamp(),status="PENDING",steps=[])
     event=path.parent/"cpu-last.json"
     def save():
         save_json(event,data)
@@ -228,6 +232,8 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
         data["active"]=row
         save()
         print("CPU",phase,f,"MHz / scale",s,flush=True)
+        if phase=="reference":
+            print("CPU UV →",cpu.UV_TARGET,"mV",flush=True)
         board.guard()
         if phase!="reference" or f<cpu.STOCK:
             chip.change(row)
@@ -312,7 +318,7 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
             data["result"]=cpu.search(dict(scale=0),action=="cpu-oc",test,lower)
             if action=="suite":
                 print("CPU UV",data["result"]["daily"],flush=True)
-                # Die geprüfte UV-Stufe bei 3500 MHz während der GPU-Suche beibehalten.
+                # Die geprüfte UV-Stufe beim ermittelten CPU-Takt während der GPU-Suche beibehalten.
                 data["active"]=dict(phase="gpu")
                 save()
                 board.watch.cooldown()

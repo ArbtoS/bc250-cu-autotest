@@ -112,8 +112,45 @@ class Checks(unittest.TestCase):
             return dict(mhz=f,scale=s,vid=1180+s*5+(f-3500)//2)
         r=cpu.search(dict(scale=0),True,probe)
         self.assertEqual(steps[0],("reference",3500,0))
-        self.assertLess(steps.index(("reserve",3500,-16)),steps.index(("oc",3525,-16)))
+        self.assertLess(steps.index(("reserve",3500,-34)),steps.index(("oc",3525,-34)))
         self.assertEqual((r["peak"]["mhz"],r["daily"]["mhz"]),(3575,3550))
+
+    def test_vid_target_and_margin(self):
+        for start,end in ((1180,-36),(1135,-28),(1100,-20)):
+            steps=[]
+            def probe(f,s,phase,duration):
+                steps.append((phase,s,duration))
+                return dict(mhz=f,scale=s,vid=start+s*5)
+            r=cpu.search(dict(scale=0),False,probe)
+            self.assertEqual(min(s for _,s,_ in steps),end)
+            self.assertLessEqual(r["minimum"]["vid"],1000)
+            self.assertEqual(steps[-1],("daily",end+2,cpu.LONG))
+            self.assertFalse(any(phase=="oc" for phase,_,_ in steps))
+
+    def test_target_unreachable_no_oc(self):
+        for fail in (None,-24):
+            def probe(f,s,phase,duration):
+                self.assertNotEqual(phase,"oc")
+                self.assertGreaterEqual(s,cpu.MIN_SCALE)
+                if s==fail:
+                    return None
+                return dict(mhz=f,scale=s,vid=1180+s*2)
+            r=cpu.search(dict(scale=0),True,probe)
+            self.assertEqual(r["daily"]["scale"],-48 if fail is None else -20)
+            self.assertGreater(r["minimum"]["vid"],cpu.UV_TARGET)
+
+    def test_vid_stall_and_low_reference(self):
+        for vid,count in ((1180,1+cpu.STALL_STEPS),(1000,1)):
+            probe=Mock(return_value=dict(vid=vid,scale=0,mhz=3500))
+            with self.assertRaises(cpu.Stop):
+                cpu.search(dict(scale=0),False,probe)
+            self.assertEqual(probe.call_count,count)
+
+    def test_daily_must_confirm_uv(self):
+        def probe(f,s,phase,duration):
+            return dict(mhz=f,scale=s,vid=1180 if phase=="daily" else 1180+s*5)
+        with self.assertRaisesRegex(Stop,"daily UV"):
+            cpu.search(dict(scale=0),False,probe)
 
     def test_no_boost_before_uv(self):
         smu=Mock()

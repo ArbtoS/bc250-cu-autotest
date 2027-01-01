@@ -10,7 +10,7 @@ cd bc250-cu-autotest
 ./start.sh
 ```
 
-Für das private Repository benötigt Git eine GitHub-Anmeldung. Starte als normaler Desktop-Benutzer. Probiere zuerst `./start.sh --dry-run` für die Simulation und dann `./start.sh check` ohne Registerschreibzugriffe. Lies vor dem ersten Lasttest die [Betriebsanleitung](Dokumentation/README.md). Beginne mit `./start.sh quick` vor `./start.sh full`. Mit `--lang de` wählst du Deutsch. Das Update erfolgt mit `git pull --ff-only`.
+Du kannst das Repository ohne GitHub-Anmeldung klonen. Starte als normaler Desktop-Benutzer. Probiere zuerst `./start.sh --dry-run` für die Simulation und dann `./start.sh check` ohne Registerschreibzugriffe. Lies vor dem ersten Lasttest die [Betriebsanleitung](Dokumentation/README.md). Beginne mit `./start.sh quick` vor `./start.sh full`. Mit `--lang de` wählst du Deutsch. Das Update erfolgt mit `git pull --ff-only`.
 
 Die [Testplanung](core.py) bevorzugt die höhere CU-Anzahl und bei Gleichstand den höheren Takt. Die [Linux-Anbindung](linux.py) verwendet ein temporäres TT-Profil. Der [Lasttest](load.py) schließt aus dem Durchsatz auf den WGP-Beitrag. Er kann die physische WGP-ID nicht auslesen. Auch ein bestandener Test garantiert keine Stabilität in Spielen.
 

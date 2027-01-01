@@ -10,7 +10,7 @@ cd bc250-cu-autotest
 ./start.sh
 ```
 
-Private access requires GitHub authentication. Run as your desktop user. Start with `./start.sh --dry-run` (simulation), then `./start.sh check` (no register writes). Only proceed after reading the [operating guide](Dokumentation/README.en.md). Use `./start.sh quick` before `./start.sh full`. Choose English with `--lang en`. Update with `git pull --ff-only`.
+You can clone this repository without signing in to GitHub. Run as your desktop user. Start with `./start.sh --dry-run` (simulation), then `./start.sh check` (no register writes). Only proceed after reading the [operating guide](Dokumentation/README.en.md). Use `./start.sh quick` before `./start.sh full`. Choose English with `--lang en`. Update with `git pull --ff-only`.
 
 The [planner](core.py) ranks by CU count, then clock. The [Linux adapter](linux.py) uses a temporary TT profile. The [load probe](load.py) infers WGP activity from throughput. It cannot identify a physical WGP. A pass cannot guarantee stability in games.
 

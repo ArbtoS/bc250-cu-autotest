@@ -1,4 +1,4 @@
-[English](README.en.md) · [Deutsch](README.md) · [Project](../README.md)
+[English](https://github.com/ArbtoS/bc250-cu-autotest#operation-and-interpretation) · [Deutsch](https://github.com/ArbtoS/bc250-cu-autotest#betrieb-und-auswertung) · [Project](https://github.com/ArbtoS/bc250-cu-autotest#english)
 
 # Operation and interpretation
 
@@ -45,4 +45,4 @@ To uninstall, remove the service, use `recover` if necessary, restore 24 CUs and
 
 ## Validation · 01.01.2027
 
-Beta 0.1 combines the external manager with automatic test stages. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](../README.md) for sources and licence.
+Beta 0.1 combines the external manager with automatic test stages. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](https://github.com/ArbtoS/bc250-cu-autotest#english) for sources and licence.

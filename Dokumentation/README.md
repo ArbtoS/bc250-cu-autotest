@@ -1,4 +1,4 @@
-[English](README.en.md) · [Deutsch](README.md) · [Projekt](../README.de.md)
+[English](https://github.com/ArbtoS/bc250-cu-autotest#operation-and-interpretation) · [Deutsch](https://github.com/ArbtoS/bc250-cu-autotest#betrieb-und-auswertung) · [Projekt](https://github.com/ArbtoS/bc250-cu-autotest#deutsch)
 
 # Betrieb und Auswertung
 
@@ -45,4 +45,4 @@ Vor der Deinstallation den eigenen Dienst entfernen, gegebenenfalls `recover` ve
 
 ## Prüfstand · 01.01.2027
 
-Beta 0.1 kombiniert den externen Manager mit automatischen Teststufen. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](../README.de.md).
+Beta 0.1 kombiniert den externen Manager mit automatischen Teststufen. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](https://github.com/ArbtoS/bc250-cu-autotest#deutsch).

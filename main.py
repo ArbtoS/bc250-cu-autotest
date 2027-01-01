@@ -6,6 +6,7 @@ import signal
 import sys
 import time
 from pathlib import Path
+import runs
 from core import CLOCKS, LIMITS, NAMES, VERSION, Demo, Session, Stop, atomic, hidden, mask
 
 DE = os.getenv("LANG","").startswith("de")
@@ -13,9 +14,13 @@ DEMO = Path(".simulation.json")
 ACTIONS = {
     "check": ("System prüfen", "Check system"),
     "sensors": ("Temperaturkanäle anzeigen", "Show temperature channels"),
+    "reference": ("24-CU-Referenz ohne Umschaltung", "24-CU reference without switching"),
     "quick": ("Schnelltest", "Quick scan"),
     "full": ("Automatischer Volltest", "Automatic full scan"),
-    "tune": ("Kombitest mit Spannungsentwurf", "Combined scan and voltage draft"),
+    "undervolt": ("Nur Undervolting mit geprüfter Maske", "Undervolt verified mask only"),
+    "long": ("Langzeittest", "Endurance test"),
+    "all": ("Gesamtlauf mit Undervolting und Langzeittest", "Complete run with undervolting and endurance test"),
+    "last": ("Letzten Abbruch anzeigen", "Show last interruption"),
     "accept-curve": ("Geprüften TT-Entwurf übernehmen", "Install tested TT draft"),
     "undo-curve": ("Vorherige TT-Kurve wiederherstellen", "Restore previous TT curve"),
     "resume": ("Test fortsetzen", "Resume scan"),
@@ -42,6 +47,23 @@ def confirm(action):
         raise Stop(tr("Abgebrochen","Cancelled"))
 
 
+def details(event):
+    """Gespeicherte Messwerte getrennt von Sollwerten anzeigen."""
+    if not event:
+        return tr("Kein Abbruch gespeichert.","No interruption recorded.")
+    s=event.get("last_sample",{})
+    lines=[tr("Letzter Abbruch oder offener Versuch","Last interruption or pending trial"),
+           f"{event.get('phase')} | {event.get('status','SUSPECT')} | {event.get('reason','interrupted')}",
+           "WGP "+str(event.get("extra",[]))+" | SPI "+str(event.get("mask","?")),
+           tr("Ziel","Target")+f" {event.get('mhz','?')} MHz / {event.get('mv','?')} mV",
+           tr("Messung","Sample")+f" {event.get('sample_time','?')} UTC",
+           f"CPU Tctl {s.get('cpu','?')} °C | GPU Edge {s.get('gpu','?')} °C",
+           f"{s.get('mhz','?')} MHz | {s.get('mv') or '?'} mV"]
+    if event.get("before_switch"):
+        lines.append(tr("Messung vor der Umschaltung.","Sample before switching."))
+    return "\n".join(lines)
+
+
 def report(data):
     """Pro Takt eine Matrix. Nur abgeschlossene Läufe zeigen ein Endergebnis."""
     base = data["hardware"]["base"]
@@ -50,7 +72,14 @@ def report(data):
              "SPI "+str(data.get("original",base)[:4])]
     if data["hardware"].get("simulation"):
         lines.insert(0,"*** SIMULATION ***")
-    for mhz in data["plan"]["clocks"]:
+    mode=data["plan"]["mode"]
+    if mode in ("reference","long","undervolt"):
+        lines.append(mode)
+        for row in rows.values():
+            lines.append(f"{row['cu']} CU | {row['seconds']} s | {row['status']}")
+            if row["measurements"]:
+                lines.append("Peak °C / MHz / mV / W "+str(row["measurements"][0].get("peak","—")))
+    for mhz in ([] if mode in ("reference","long","undervolt") else data["plan"]["clocks"]):
         lines.append(f"{mhz} MHz     "+"".join(f"{i:>10}" for i in range(5)))
         for r in range(4):
             cells = []
@@ -61,8 +90,8 @@ def report(data):
     for k,row in rows.items():
         if row["status"]!="PASS":
             lines.append(f"{k} {row['status']} {row.get('reason','')}")
-    if data.get("active"):
-        lines.append("SUSPECT "+str(data["active"].get("key","restore")))
+    if data.get("active") or data.get("last_incident"):
+        lines.append(details(data.get("active") or data["last_incident"]))
     if data.get("rollback_pending"):
         lines.append(tr("Rückkehr ungeprüft. Neu starten.","Rollback unverified. Reboot."))
     if data.get("abort"):
@@ -88,7 +117,18 @@ def report(data):
 
 
 def plan_for(args):
-    clocks = args.clocks or (CLOCKS if args.action in ("full","tune") else CLOCKS[:1])
+    combined=args.action in ("tune","all","undervolt")
+    if args.clocks and args.action in ("reference","long","undervolt"):
+        raise Stop("--clocks / quick | single | full | all")
+    if args.best and args.action!="long":
+        raise Stop("long --best")
+    if args.minutes is not None and args.action not in ("long","all","tune","undervolt"):
+        raise Stop("--minutes / long | all | undervolt")
+    minutes=runs.DEFAULT_MINUTES if args.minutes is None else args.minutes
+    minimum=runs.DEFAULT_MINUTES if combined else 1
+    if not minimum<=minutes<=runs.MAX_MINUTES:
+        raise Stop(f"--minutes {minimum}..{runs.MAX_MINUTES}")
+    clocks = args.clocks or (CLOCKS if args.action in ("full","all","tune") else CLOCKS[:1])
     if (not clocks or clocks!=sorted(set(clocks)) or not 500<=clocks[0]<=1500
             or clocks[-1]>2000 or not 1<=args.cpu<=90 or not 1<=args.gpu<=85):
         raise Stop("MHz 500–1500 … 2000 / CPU 1–90 / GPU 1–85")
@@ -97,14 +137,19 @@ def plan_for(args):
         single = args.wgp or input("SE.SH.WGP > ")
         if single not in NAMES:
             raise Stop("SE.SH.WGP")
-    combined=args.action=="tune"
-    return dict(mode="full" if combined else args.action,clocks=clocks,limits=[args.cpu,args.gpu],
-                single=single,tune=combined)
+    total=args.action in ("all","tune")
+    return dict(mode="full" if total else args.action,clocks=clocks,limits=[args.cpu,args.gpu],
+                single=single,tune=combined,total=total,use_best=args.best or args.action=="undervolt",
+                seconds=runs.REFERENCE_SECONDS if args.action=="reference" else minutes*60)
 
 
 def scan(path, hw, plan):
+    if plan and plan.get("use_best") and not plan.get("source"):
+        runs.attach(plan,path,hw)
     if plan and path.exists():
         previous=json.loads(path.read_text())
+        if previous.get("active"):
+            runs.save_json(path.with_suffix(".incident.json"),previous["active"])
         if not previous["finished"] and not isinstance(hw,Demo):
             if input(tr("Lauf archivieren? ARCHIVE oder ./start.sh resume > ","Archive run? ARCHIVE or ./start.sh resume > "))!="ARCHIVE":
                 raise Stop("./start.sh resume")
@@ -117,6 +162,7 @@ def scan(path, hw, plan):
     session = Session(path,hw,plan)
     try:
         session.execute()
+        runs.remember(session)
     finally:
         output = report(session.data)
         print(output)
@@ -127,7 +173,9 @@ def scan(path, hw, plan):
 def main():
     global DE
     parser=argparse.ArgumentParser()
-    parser.add_argument("action",nargs="?",choices=ACTIONS)
+    parser.add_argument("action",nargs="?",choices=[*ACTIONS,"tune"])
+    parser.add_argument("--minutes",type=int)
+    parser.add_argument("--best",action="store_true")
     parser.add_argument("wgp",nargs="?")
     parser.add_argument("--dry-run",action="store_true")
     parser.add_argument("--lang",choices=["de","en"])
@@ -137,6 +185,10 @@ def main():
     args=parser.parse_args()
     if args.lang:
         DE=args.lang=="de"
+    if args.wgp and args.action!="single":
+        raise Stop("single SE.SH.WGP")
+    if args.action=="tune":
+        args.action="all"
     if not args.action and not args.dry_run:
         print("BC-250 CU Autotest",VERSION)
         for i,pair in enumerate(ACTIONS.values(),1):
@@ -145,15 +197,28 @@ def main():
         if choice not in map(str,range(1,len(ACTIONS)+1)):
             return
         args.action = list(ACTIONS)[int(choice)-1]
-    if args.dry_run and args.action=="sensors":
+        if args.action=="long" and not args.best:
+            target=input(tr("1  24 CU   2  Geprüfte Maske [1] > ","1  24 CU   2  Verified mask [1] > ")) or "1"
+            if target not in ("1","2"):
+                raise Stop("1 / 2")
+            args.best=target=="2"
+        if args.action in ("long","all","undervolt") and args.minutes is None:
+            args.minutes=int(input(tr("Dauer der Abschlusslast in Minuten [15] > ","Final load in minutes [15] > ")) or runs.DEFAULT_MINUTES)
+    if args.action=="resume" and (args.minutes is not None or args.best or args.clocks):
+        raise Stop(tr("Fortsetzung verwendet den gespeicherten Testplan.","Resume uses the saved test plan."))
+    if args.dry_run and args.action in ("sensors","check"):
         raise Stop("--dry-run quick | full | tune")
     if args.dry_run or args.action=="demo":
+        print("*** SIMULATION ***")
+        if args.action=="last":
+            print(details(runs.latest(DEMO,json.loads(DEMO.read_text()) if DEMO.exists() else {})))
+            return
         if args.action=="report":
             print(report(json.loads(DEMO.read_text())))
             return
         if args.action in ("accept-curve","undo-curve","apply","persist","remove","editor","stock","recover"):
-            raise Stop("--dry-run quick | full | tune | single | resume | report")
-        if args.action not in ("single","full","resume","tune"):
+            raise Stop("--dry-run reference | quick | full | all | undervolt | long | single | resume | report")
+        if args.action not in ("single","full","resume","all","reference","undervolt","long"):
             args.action="quick"
         scan(DEMO,Demo(),None if args.action=="resume" else plan_for(args))
         return
@@ -170,6 +235,10 @@ def main():
             cmd.insert(8,args.wgp)
         if args.clocks:
             cmd.extend(["--clocks",",".join(map(str,args.clocks))])
+        if args.minutes is not None:
+            cmd.extend(["--minutes",str(args.minutes)])
+        if args.best:
+            cmd.append("--best")
         os.execvp("sudo",cmd)
     import fcntl
     import linux as hw
@@ -181,6 +250,9 @@ def main():
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     path=hw.ROOT/"state.json"
     action=args.action
+    if action=="last":
+        print(details(runs.latest(path,json.loads(path.read_text()) if path.exists() else {})))
+        return
     if action=="report":
         print(report(json.loads(path.read_text())))
         return
@@ -213,6 +285,16 @@ def main():
     if action=="undo-curve":
         plan=dict(clocks=[],limits=LIMITS)
     board=hw.Board(plan)
+    if not saved:
+        runs.attach(plan,path,board)
+    if action=="resume":
+        if saved["finished"] or saved["version"]!=VERSION or saved["hardware"]!=board.info:
+            raise Stop("resume / version / hardware / finished")
+        if saved.get("active") or saved.get("last_incident"):
+            print(details(saved.get("active") or saved["last_incident"]))
+        if saved.get("active",None) and saved["active"]["phase"] in runs.MANDATORY:
+            print(tr("Unterbrochene Pflichtprüfung wird nach Bestätigung vollständig wiederholt.",
+                     "The interrupted mandatory test will restart in full after confirmation."))
     print(board.info,"SPI",board.original[:4],board.sample())
     print(tr("Zusätzliche WGPs", "Additional WGPs"),hidden(board.base))
 
@@ -240,7 +322,7 @@ def main():
         expected=saved["hardware"].copy()
         if plan.get("tune"):
             expected["toml"]=saved.get("curve",{}).get("sha256")
-        if (saved["version"]!=VERSION or not saved["finished"] or plan["mode"]!="full"
+        if (saved["version"]!=VERSION or not saved["finished"] or plan["mode"] not in ("full","undervolt")
             or expected!=board.info or not best or best["status"]!="PASS"
             or best["phase"]!="soak" or best["mask"]!=mask(board.base,best["extra"])
             or best["mhz"]!=hw.maximum(board.raw)):
@@ -251,7 +333,13 @@ def main():
         else:
             hw.apply(board,best["mask"])
         return
-    print(plan)
+    if (plan.get("total") or plan["mode"]=="reference" or
+            (plan["mode"]=="long" and not plan.get("use_best"))) and board.original[:4]!=board.base:
+        raise Stop("24 CU / ./start.sh stock")
+    print({k:v for k,v in plan.items() if k not in ("source","clocks") or
+           (k=="clocks" and plan["mode"] not in ("reference","long"))})
+    if plan.get("source"):
+        print("SPI",plan["source"]["mask"],plan["source"]["mhz"],"MHz")
     if plan.get("tune") and max(plan["clocks"])>hw.maximum(board.raw):
         raise Stop("TT MHz / --clocks")
     if plan.get("tune"):

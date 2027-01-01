@@ -5,7 +5,7 @@ import os
 import time
 from pathlib import Path
 
-VERSION = "Beta 0.22"
+VERSION = "Beta 0.3"
 CLOCKS = [1500, 1700, 1850, 2000]
 LIMITS = [90, 85]  # CPU und GPU Edge in °C
 # Mindestdauer der ALU-Last in Sekunden. Im Abschlusstest laufen beide Pipelines wiederholt.
@@ -22,7 +22,16 @@ def atomic(path, data):
         file.write(data)
         file.flush()
         os.fsync(file.fileno())
-    os.replace(tmp, path)
+    # Unter Windows können Synchronisierung oder Scanner die Zieldatei kurz sperren.
+    # Immer atomar ersetzen, bei dauerhafter Sperre vor der nächsten Änderung abbrechen.
+    for delay in (0.02,0.05,0.1,0.2,0.4,None):
+        try:
+            os.replace(tmp,path)
+            break
+        except PermissionError:
+            if os.name!="nt" or delay is None:
+                raise
+            time.sleep(delay)
     if os.name == "posix":
         fd = os.open(path.parent, os.O_DIRECTORY)
         try:
@@ -64,19 +73,36 @@ class Session:
             self.data = json.loads(self.path.read_text("utf8"))
         self.plan = self.data["plan"]
         self.rows = self.data["results"]
+        self.hw.checkpoint = self.save
 
     def save(self):
         atomic(self.path, json.dumps(self.data, indent=2, ensure_ascii=False).encode())
+
+    def begin(self,row):
+        """Vor der Umschaltung Messung und Ziel getrennt für die Absturzdiagnose sichern."""
+        from runs import stamp
+        if hasattr(self.hw,"sample"):
+            row["last_sample"]=self.hw.sample()
+            row["sample_time"]=stamp()
+            row["before_switch"]=True
+        self.data["active"]=row
+        self.save()
 
     def recover(self):
         """Unvollständige Versuche sperren. Ein abgebrochener Referenztest muss neu laufen."""
         active = self.data["active"]
         if active:
-            active.update(status="SUSPECT", reason="interrupted", interrupted=True)
+            from runs import incident, MANDATORY
+            active.update(status="SUSPECT", interrupted=True)
+            active.setdefault("reason","interrupted")
+            incident(self,active,active["reason"])
             self.data.setdefault("interruptions", []).append(active)
-            if active["phase"] in ("baseline","search","reserve","dynamic"):
+            # Pflichtprüfungen beginnen erst nach manuell bestätigtem resume neu.
+            if active["phase"] in MANDATORY:
+                self.data.setdefault("probes",{}).pop(active["key"],None)
+            elif active["phase"]=="search":
                 self.data.setdefault("probes",{})[active["key"]]=active
-            elif active["extra"] and active["phase"] != "restore":
+            elif active["extra"] and active["phase"] not in ("restore","long"):
                 self.rows[active["key"]] = active
             self.data["active"] = None
             self.save()
@@ -90,7 +116,8 @@ class Session:
         target = mask(base, extra)
         mode = self.plan["mode"]
         duration = SOAK[mode] if phase == "soak" else SECONDS[mode]
-        row = dict(key=key, phase=phase, mhz=mhz, extra=list(extra), mask=target,
+        from runs import stamp,incident
+        row = dict(key=key, started=stamp(), phase=phase, mhz=mhz, extra=list(extra), mask=target,
                    cu=24+2*len(extra), status="UNTESTED", seconds=duration, measurements=[])
         remaining = max(0, self.minimum-len(self.rows)-1)
         soak_left = sum(not any(r["mhz"]==m and r["phase"]=="soak" for r in self.rows.values())
@@ -100,8 +127,7 @@ class Session:
         if self.plan.get("tune"):
             from curve import baseline
             row["mv"]=baseline(self.hw.raw,mhz)
-        self.data["active"] = row
-        self.save()
+        self.begin(row)
         start = time.monotonic()
         switched = False
         try:
@@ -131,6 +157,7 @@ class Session:
             status = str(exc).split(" ")[0]
             row.update(status=status if status in ("TIMEOUT", "THERMAL", "CRASH") else "SUSPECT",
                        reason=str(exc) or type(exc).__name__)
+            incident(self,row,row["reason"])
             raise
         finally:
             row["elapsed"] = round(time.monotonic()-start, 3)
@@ -177,7 +204,10 @@ class Session:
             raise Stop("finished")
         self.recover()
         self.data.pop("abort", None)
-        self.data["best"] = None
+        # Beim Fortsetzen der Spannungssuche keine abgeschlossenen WGP-Stufen neu anfahren.
+        completed_scan=self.data.get("scan_complete") and self.plan.get("tune")
+        if not completed_scan:
+            self.data["best"] = None
         self.data.pop("curve",None)
         candidates = hidden(self.hw.base)
         single = self.plan.get("single")
@@ -191,70 +221,14 @@ class Session:
         self.data["entry"] = self.hw.original
         self.save()
         try:
-            for mhz in clocks:
-                self.hw.guard()
-                if not self.plan.get("tune"):
-                    self.hw.clock(mhz)
-                # Auch nach Wiederaufnahme vor der ersten Last den Werkszustand setzen.
-                self.data["active"] = dict(phase="restore", extra=[], mhz=mhz)
-                self.save()
-                self.hw.set(self.hw.base)
-                self.hw.check(self.hw.base)
-                self.data["active"] = None
-                self.save()
-                if self.plan.get("tune"):
-                    from curve import baseline
-                    mv=baseline(self.hw.raw,mhz)
-                    self.data["active"]=dict(phase="clock",extra=[],mhz=mhz,mv=mv)
-                    self.save()
-                    self.hw.fixed_clock(mhz,mv)
-                    self.data["active"]=None
-                    self.save()
-                ref = self.trial("reference", mhz, [])
-                if ref["status"] != "PASS":
-                    raise Stop("24 CU reference")
-                reference = ref["measurements"][0]
-                # Nach hartem Abbruch kein automatischer Neuversuch mit höherem Takt.
-                blocked = {n for r in self.rows.values()
-                           if r.get("interrupted") or r["status"] in ("CRASH","TIMEOUT")
-                           for n in r["extra"]}
-                good = [n for n in candidates if n not in blocked and
-                        self.trial("single", mhz, [n], reference)["status"] == "PASS"]
-                if single:
-                    continue
-                for count in range(len(good), -1, -1):
-                    for subset in itertools.combinations(good, count):
-                        if self.trial("group", mhz, subset, reference)["status"] != "PASS":
-                            continue
-                        final = self.trial("soak", mhz, subset, reference)
-                        if final["status"] != "PASS":
-                            continue
-                        # Der Gruppenwert allein könnte ein inaktives WGP verdecken.
-                        # Jedes Mitglied muss auch gegenüber der Gruppe ohne dieses WGP beitragen.
-                        if len(subset)>1:
-                            full = final["measurements"][0]
-                            for name in subset:
-                                reduced = tuple(n for n in subset if n!=name)
-                                control = self.trial("control",mhz,reduced,reference)
-                                if (control["status"]!="PASS" or not credible(
-                                        control["measurements"][0],full,1)):
-                                    final.update(status="SUSPECT",reason="control "+name)
-                                    self.save()
-                                    break
-                            if final["status"]!="PASS":
-                                continue
-                        best = self.data["best"]
-                        if not best or (final["cu"], mhz) > (best["cu"], best["mhz"]):
-                            self.data["best"] = final
-                        break
-                    else:
-                        continue
-                    break
-                else:
-                    raise Stop("soak")
-            if self.plan.get("tune"):
+            if self.plan["mode"] in ("reference","long","undervolt"):
+                from runs import isolated
+                isolated(self)
+            elif completed_scan:
                 from curve import tune
                 tune(self)
+            else:
+                self.scan_clocks(clocks,candidates,single)
         except BaseException as exc:
             self.data["abort"] = str(exc) or type(exc).__name__
             self.save()
@@ -270,6 +244,77 @@ class Session:
         if not hasattr(self.hw,"temperatures"):
             self.data["finished"] = True
             self.save()
+
+    def scan_clocks(self,clocks,candidates,single):
+        """WGP-Stufen einmal prüfen und vor Beginn der Spannungssuche abschließen."""
+        if self.plan.get("total"):
+            from runs import isolated
+            isolated(self,precheck=True)
+        for mhz in clocks:
+            self.hw.guard()
+            if not self.plan.get("tune"):
+                self.begin(dict(phase="clock",extra=[],mhz=mhz))
+                self.hw.clock(mhz)
+            # Auch nach Wiederaufnahme vor der ersten Last den Werkszustand setzen.
+            self.begin(dict(phase="restore", extra=[], mhz=mhz,mask=self.hw.base))
+            self.hw.set(self.hw.base)
+            self.hw.check(self.hw.base)
+            self.data["active"] = None
+            self.save()
+            if self.plan.get("tune"):
+                from curve import baseline
+                mv=baseline(self.hw.raw,mhz)
+                self.begin(dict(phase="clock",extra=[],mhz=mhz,mv=mv,mask=self.hw.base))
+                self.hw.fixed_clock(mhz,mv)
+                self.data["active"]=None
+                self.save()
+            ref = self.trial("reference", mhz, [])
+            if ref["status"] != "PASS":
+                raise Stop("24 CU reference")
+            reference = ref["measurements"][0]
+            # Nach hartem Abbruch kein automatischer Neuversuch mit höherem Takt.
+            blocked = {n for r in self.rows.values()
+                       if r.get("interrupted") or r["status"] in ("CRASH","TIMEOUT")
+                       for n in r["extra"]}
+            good = [n for n in candidates if n not in blocked and
+                    self.trial("single", mhz, [n], reference)["status"] == "PASS"]
+            if single:
+                continue
+            for count in range(len(good), -1, -1):
+                for subset in itertools.combinations(good, count):
+                    if self.trial("group", mhz, subset, reference)["status"] != "PASS":
+                        continue
+                    final = self.trial("soak", mhz, subset, reference)
+                    if final["status"] != "PASS":
+                        continue
+                    # Der Gruppenwert allein könnte ein inaktives WGP verdecken.
+                    # Jedes Mitglied muss auch gegenüber der Gruppe ohne dieses WGP beitragen.
+                    if len(subset)>1:
+                        full = final["measurements"][0]
+                        for name in subset:
+                            reduced = tuple(n for n in subset if n!=name)
+                            control = self.trial("control",mhz,reduced,reference)
+                            if (control["status"]!="PASS" or not credible(
+                                    control["measurements"][0],full,1)):
+                                final.update(status="SUSPECT",reason="control "+name)
+                                self.save()
+                                break
+                        if final["status"]!="PASS":
+                            continue
+                    best = self.data["best"]
+                    if not best or (final["cu"], mhz) > (best["cu"], best["mhz"]):
+                        self.data["best"] = final
+                    break
+                else:
+                    continue
+                break
+            else:
+                raise Stop("soak")
+        if self.plan.get("tune"):
+            from curve import tune
+            self.data["scan_complete"]=True
+            self.save()
+            tune(self)
 
 
 class Demo:
@@ -297,6 +342,10 @@ class Demo:
     def check(self, target):
         if self.current != target:
             raise Stop("readback")
+
+    def check_stock(self):
+        if self.original[:4]!=self.base:
+            raise Stop("24 CU")
 
     def clock(self, mhz):
         self.mhz = mhz

@@ -83,10 +83,10 @@ def probe(session, mhz, mv, phase, seconds, draft=None):
     if key in history:
         return history[key]["status"]=="PASS"
     best=data["best"]
-    row=dict(key=key,phase=phase,mhz=mhz,mv=mv,mask=best["mask"],extra=best["extra"],
+    from runs import stamp,incident
+    row=dict(key=key,started=stamp(),phase=phase,mhz=mhz,mv=mv,mask=best["mask"],extra=best["extra"],
              seconds=seconds,status="SUSPECT",measurements=[])
-    data["active"]=row
-    session.save()
+    session.begin(row)
     print(f"{phase} | {mhz} MHz | {mv} mV | {seconds} s",flush=True)
     try:
         hw.guard()
@@ -109,6 +109,7 @@ def probe(session, mhz, mv, phase, seconds, draft=None):
             row["reason"]="verification"
     except BaseException as exc:
         row["reason"]=str(exc) or type(exc).__name__
+        incident(session,row,row["reason"])
         session.save()
         raise
     history[key]=row
@@ -142,7 +143,7 @@ def tune(session):
             raise Stop(f"reserve {f} MHz")
         chosen[f]=previous=final
     draft=render(raw,chosen)
-    if not probe(session,top,chosen[top],"dynamic",DYNAMIC,draft):
+    if not probe(session,top,chosen[top],"dynamic",session.plan.get("seconds",DYNAMIC),draft):
         raise Stop("TT dynamic")
     data["curve"]=dict(points=chosen,sha256=hashlib.sha256(draft).hexdigest(),
                        baseline=hashlib.sha256(raw).hexdigest())

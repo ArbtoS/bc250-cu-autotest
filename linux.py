@@ -21,6 +21,7 @@ from pathlib import Path
 from core import atomic, Stop, VERSION, mask
 from curve import DEPTH, READBACK, baseline, points, render
 from safety import Watch
+from runs import stamp
 
 ROOT = Path("/var/lib/bc250-cu-autotest")
 GPU = Path("/sys/bus/pci/devices/0000:01:00.0")
@@ -229,6 +230,8 @@ class Board:
         if not (GPU/"pp_od_clk_voltage").exists():
             raise Stop("TT pp_od_clk_voltage")
         for mhz in plan["clocks"]:
+            if plan.get("mode") in ("reference","long"):
+                continue
             if mhz<=maximum(self.raw) or not plan.get("tune"):
                 profile(self.raw.decode(), mhz)
         if str(CONFIG) not in run("systemctl","show",TT,"-p","ExecStart","--value"):
@@ -267,6 +270,13 @@ class Board:
 
     def snapshot(self):
         return parse_registers(self.bridge("read"))
+
+    def check_stock(self):
+        """Nur auslesen. Auch vor der Last darf keine zusätzliche Einheit geroutet sein."""
+        self.before=self.cursor()
+        base,raw=self.snapshot()
+        if base!=self.base or raw[:4]!=self.base:
+            raise Stop("24 CU / SPI")
 
     def set(self, target):
         if self.watch:
@@ -408,8 +418,9 @@ class Board:
                         raise Stop("TIMEOUT "+str(args[0]))
                     sample = self.sample()
                     samples.append(sample)
-                    row["last_sample"]=sample
+                    row.update(last_sample=sample,sample_time=stamp(),before_switch=False)
                     if now-displayed>=DISPLAY:
+                        self.checkpoint()
                         print(f"CPU Tctl {sample['cpu']:.1f} °C | GPU Edge {sample['gpu']:.1f} °C | "
                               f"{sample['mhz']:.0f} MHz | {sample['mv']} mV",flush=True)
                         displayed=now
@@ -454,7 +465,7 @@ class Board:
                                 block+20,row,cursor,samples)
             result=json.loads(output.splitlines()[-1])
             clocks=[s["mhz"] for s in samples[first+4:]]
-            if not clocks or statistics.median(clocks)<row["mhz"]*(1-TOLERANCE):
+            if not clocks or (not row.get("unchanged") and statistics.median(clocks)<row["mhz"]*(1-TOLERANCE)):
                 raise Stop("TT MHz / hwmon")
             if self.fixed or row["phase"]=="dynamic":
                 observed=[s["mv"] for s in samples[first+4:] if abs(s["mhz"]-row["mhz"])<=row["mhz"]*TOLERANCE]

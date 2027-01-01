@@ -112,20 +112,62 @@ class Checks(unittest.TestCase):
             return dict(mhz=f,scale=s,vid=1180+s*5+(f-3500)//2)
         r=cpu.search(dict(scale=0),True,probe)
         self.assertEqual(steps[0],("reference",3500,0))
-        self.assertLess(steps.index(("reserve",3500,-34)),steps.index(("oc",3525,-34)))
+        self.assertLess(steps.index(("reserve",3500,-44)),steps.index(("oc",3525,-44)))
         self.assertEqual((r["peak"]["mhz"],r["daily"]["mhz"]),(3575,3550))
 
     def test_vid_target_and_margin(self):
-        for start,end in ((1180,-36),(1135,-28),(1100,-20)):
+        for start,end in ((1180,-46),(1135,-37),(1100,-30)):
             steps=[]
             def probe(f,s,phase,duration):
                 steps.append((phase,s,duration))
                 return dict(mhz=f,scale=s,vid=start+s*5)
             r=cpu.search(dict(scale=0),False,probe)
             self.assertEqual(min(s for _,s,_ in steps),end)
-            self.assertLessEqual(r["minimum"]["vid"],1000)
+            self.assertLessEqual(r["minimum"]["vid"],950)
             self.assertEqual(steps[-1],("daily",end+2,cpu.LONG))
             self.assertFalse(any(phase=="oc" for phase,_,_ in steps))
+
+    def test_fine_backoff_and_daily_retry(self):
+        for fail,expected in (("uv",-36),("reserve",-42),("daily",-42)):
+            steps=[]
+            def probe(f,s,phase,duration):
+                steps.append((phase,s,duration))
+                if phase==fail and s==(-39 if fail=="uv" else -44):
+                    return None
+                return dict(mhz=f,scale=s,vid=1180+s*5)
+            r=cpu.search(dict(scale=0),False,probe)
+            self.assertEqual([s for p,s,_ in steps if p=="uv"][16:21],[-34,-36,-37,-38,-39])
+            self.assertEqual(steps[-2:],[("reserve",expected,cpu.SHORT),("daily",expected,cpu.LONG)])
+            self.assertEqual(r["daily"]["scale"],expected)
+
+    def test_real_runner_reverts_before_retry(self):
+        for twice in (False,True):
+            board=Sensors()
+            board.current=board.original.copy()
+            board.watch=safety.Watch(board)
+            base=dict(scale=-9,mhz=3500,profile="known")
+            chip=Mock()
+            changes=[]
+            chip.change.side_effect=lambda row:changes.append(row["scale"])
+            def load(row,seconds):
+                if row["scale"]==-39 or (twice and row["phase"]=="reserve"):
+                    raise cpu.Unstable("verification")
+                return 1180+row["scale"]*5
+            chip.load.side_effect=load
+            with patch("processor.origin",return_value=base):
+                def run():
+                    supervisor.run_cpu(board,"cpu-uv",self.path,(base,None),None,chip)
+                if twice:
+                    with self.assertRaises(cpu.Unstable):
+                        run()
+                else:
+                    run()
+            self.assertEqual(changes[changes.index(-39)+1],-36)
+            record=json.loads((self.folder/"processor.json").read_text())
+            self.assertEqual(record["status"],"STOP" if twice else "PASS")
+            if not twice:
+                self.assertEqual(record["result"]["daily"]["vid"],1000)
+                self.assertEqual(record["fallback"]["scale"],-39)
 
     def test_target_unreachable_no_oc(self):
         for fail in (None,-24):
@@ -140,7 +182,7 @@ class Checks(unittest.TestCase):
             self.assertGreater(r["minimum"]["vid"],cpu.UV_TARGET)
 
     def test_vid_stall_and_low_reference(self):
-        for vid,count in ((1180,1+cpu.STALL_STEPS),(1000,1)):
+        for vid,count in ((1180,1+cpu.STALL_STEPS),(950,1)):
             probe=Mock(return_value=dict(vid=vid,scale=0,mhz=3500))
             with self.assertRaises(cpu.Stop):
                 cpu.search(dict(scale=0),False,probe)

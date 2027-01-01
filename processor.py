@@ -29,7 +29,9 @@ STOCK = 3500  # MHz, nur nach expliziter Bestätigung des Ausgangszustands
 MAX_CLOCK = 3600  # MHz, absichtlich kleine erste OC-Reihe
 STEP = 25  # MHz je Versuch
 SCALE_STEP = 2
-UV_TARGET = 1000  # mV, Ziel der höchsten gemeldeten Last-VID je Suchstufe
+FINE_FROM = 1000  # mV, ab hier nur noch einzelne Scale-Schritte
+MARGIN = 2  # Scale-Einheiten Richtung Standard für die Alltagsreserve
+UV_TARGET = 950  # mV, Ziel der höchsten gemeldeten Last-VID je Suchstufe
 STALL_STEPS = 3  # Ohne neue niedrigere VID nicht blind bis zum Scale-Limit weitersuchen.
 MIN_SCALE = -50  # Untergrenze der verwendeten Upstream-Version
 VID_STOP = 1250  # mV gemessene VID, keine elektrische Begrenzung
@@ -287,11 +289,17 @@ def search_at(target,base,oc,test):
     last=initial
     best_vid=initial["vid"]
     stagnant=0
-    for s in range(scale-SCALE_STEP,MIN_SCALE-1,-SCALE_STEP):
+    fine=best_vid<=FINE_FROM
+    failed=False
+    while last["scale"]>MIN_SCALE:
+        s=max(MIN_SCALE,last["scale"]-(1 if fine else SCALE_STEP))
         current=test(target,s,"uv",SHORT)
         if current is None:
+            failed=True
             break
         last=current
+        # Auch bei schwankender VID nicht wieder zu größeren Schritten wechseln.
+        fine=fine or current["vid"]<=FINE_FROM
         if current["vid"]<=UV_TARGET:
             break
         # Eine einzelne identische VID kann durch die Messauflösung entstehen.
@@ -302,15 +310,26 @@ def search_at(target,base,oc,test):
             stagnant+=1
             if stagnant>=STALL_STEPS:
                 raise Stop("CPU UV / VID stalled")
-    # Zwei Scale-Einheiten Abstand zur niedrigsten bestandenen Kurve.
-    reserve=min(scale,last["scale"]+SCALE_STEP)
-    if reserve>=scale:
-        raise Stop("CPU UV / reserve")
-    uv=test(target,reserve,"reserve",SHORT)
-    if uv["vid"]>=initial["vid"]:
-        raise Stop("CPU UV readback")
+    def check_margin(candidate):
+        """Am gleichen Takt mit weniger UV nachmessen, nie über Scale 0 hinaus."""
+        if candidate>=scale:
+            raise Stop("CPU UV / reserve")
+        point=test(target,candidate,"reserve",SHORT)
+        if point is not None and point["vid"]>=initial["vid"]:
+            raise Stop("CPU UV readback")
+        return point
+
+    reserve=last["scale"]+MARGIN
+    uv=check_margin(reserve)
+    if uv is None and not failed:
+        # Auch ein erst bei der Wiederholung auffälliger Wert braucht mehr Reserve.
+        failed=True
+        reserve+=MARGIN
+        uv=check_margin(reserve)
+    if uv is None or (failed and uv["vid"]<=last["vid"]):
+        raise Stop("CPU UV / backoff VID")
     peak=uv
-    if oc and last["vid"]<=UV_TARGET and reserve<=-12 and uv["vid"]<=OC_START:
+    if oc and not failed and last["vid"]<=UV_TARGET and reserve<=-12 and uv["vid"]<=OC_START:
         for clock in range(STOCK+STEP,MAX_CLOCK+1,STEP):
             if peak["vid"]+50>=VID_STOP:
                 break
@@ -319,6 +338,13 @@ def search_at(target,base,oc,test):
                 break
             peak=result
     daily=test(max(target,peak["mhz"]-STEP),reserve,"daily",LONG)
-    if daily["mhz"]<=STOCK and daily["vid"]>=initial["vid"]:
+    if daily is None and not failed and peak["mhz"]==target:
+        # Der Langtest kann Fehler aufdecken, die beim kurzen Durchlauf ausblieben.
+        reserve+=MARGIN
+        peak=check_margin(reserve)
+        if peak is None or peak["vid"]<=uv["vid"]:
+            raise Stop("CPU daily / backoff VID")
+        daily=test(target,reserve,"daily",LONG)
+    if daily is None or (daily["mhz"]<=STOCK and daily["vid"]>=initial["vid"]):
         raise Stop("CPU daily UV readback")
     return dict(reference=initial,minimum=last,peak=peak,daily=daily)

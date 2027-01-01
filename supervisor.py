@@ -242,9 +242,16 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
         except cpu.Unstable as exc:
             # Nur ein klarer Lastfehler erlaubt den Rückschritt. Bei MCE, Timeout
             # oder Sensorausfall den kompletten Ablauf beenden.
-            chip.restore()
-            if phase not in ("uv","oc") or data.get("fallback"):
+            if (live or phase not in ("uv","oc","reserve","daily")
+                    or data.get("fallback") or (phase=="daily" and f>cpu.STOCK)):
                 raise
+            if phase=="oc":
+                chip.restore()
+            else:
+                # Direkt Richtung Standard, ohne ein womöglich stärkeres Nutzer-UV
+                # zwischen Fehler und Reserveprüfung zu laden. Taktgrenze beibehalten.
+                previous=data["steps"][-1]["scale"] if phase=="uv" else s
+                chip.change(dict(mhz=f,scale=min(0,previous+cpu.MARGIN)))
             data["fallback"]=dict(row,reason=str(exc))
             save()
             return None
@@ -256,6 +263,8 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
         return row
     def lower(current):
         # Frühstopp ohne Hardwarefehler. Erst nach beidseitiger Abkühlung weiter.
+        if data.get("fallback"):
+            raise Stop("CPU thermal reserve after instability")
         data.setdefault("thermal_backoff",[]).append(data["active"])
         save()
         board.watch.cooldown()

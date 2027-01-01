@@ -6,17 +6,20 @@
 
 Das Werkzeug sucht eine WGP-Belegung für einen einzelnen BC-250 mit Bazzite und TT-Governor. Die Softwaretests verwenden simulierte Register. Die Hardwareprüfung steht aus. **Eine Live-Änderung kann den Rechner vollständig blockieren.** Sichere offene Arbeiten und halte einen Rückweg bereit.
 
+Starte im Projektordner `./start.sh`. Gib die Menünummer ein und drücke die Eingabetaste. Nach jeder Aktion startest du das Menü erneut. Mit **0** beendest du es.
+
+<details>
+<summary>Erster Start · Projekt herunterladen</summary>
+
+Öffne im Desktop-Modus ein Terminal. Du brauchst Git, Bash und Python ab 3.11. Eine GitHub-Anmeldung ist nicht erforderlich.
+
 ```bash
 git clone https://github.com/ArbtoS/bc250-cu-autotest.git
 cd bc250-cu-autotest
 ./start.sh
 ```
 
-Wähle zuerst **21** für die Simulation. Prüfe vor echter Last die Sensoren mit **2** und das System mit **1**.
-
-Mit `./start.sh reference` prüfst du die aktiven 24 CU. Mit `./start.sh all --dry-run` simulierst du den Kombitest. Prüfe vor der Last die Temperaturkanäle mit `./start.sh sensors`.
-
-Die [Testplanung](core.py) bevorzugt die höhere CU-Anzahl und bei Gleichstand den höheren Takt. Die [Linux-Anbindung](linux.py) verwendet ein temporäres TT-Profil. Der [Lasttest](load.py) schließt aus dem Durchsatz auf den WGP-Beitrag. Er kann die physische WGP-ID nicht auslesen. Auch ein bestandener Test garantiert keine Stabilität in Spielen.
+</details>
 
 ## Danksagung
 

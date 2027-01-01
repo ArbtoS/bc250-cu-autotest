@@ -2,15 +2,17 @@
 
 # BC-250 CU Autotest · Beta 0.3
 
+[**Technische Bedienungsanleitung**](https://github.com/ArbtoS/bc250-cu-autotest#technische-bedienungsanleitung) · [Alle 21 Menüpunkte](https://github.com/ArbtoS/bc250-cu-autotest#alle-21-funktionen)
+
 Das Werkzeug sucht eine WGP-Belegung für einen einzelnen BC-250 mit Bazzite und TT-Governor. Die Softwaretests verwenden simulierte Register. Die Hardwareprüfung steht aus. **Eine Live-Änderung kann den Rechner vollständig blockieren.** Sichere offene Arbeiten und halte einen Rückweg bereit.
 
 ```bash
 git clone https://github.com/ArbtoS/bc250-cu-autotest.git
 cd bc250-cu-autotest
-./start.sh
+./start.sh --lang de
 ```
 
-Du kannst das Repository ohne GitHub-Anmeldung klonen. Starte als normaler Desktop-Benutzer. Probiere zuerst `./start.sh --dry-run` für die Simulation und dann `./start.sh check` ohne Registerschreibzugriffe. Lies vor dem ersten Lasttest die [Betriebsanleitung](https://github.com/ArbtoS/bc250-cu-autotest#betrieb-und-auswertung). Beginne mit `./start.sh quick` vor `./start.sh full`. Mit `--lang de` wählst du Deutsch. Das Update erfolgt mit `git pull --ff-only`.
+Wähle zuerst **21** für die Simulation. Prüfe vor echter Last die Sensoren mit **2** und das System mit **1**.
 
 Mit `./start.sh reference` prüfst du die aktiven 24 CU. Mit `./start.sh all --dry-run` simulierst du den Kombitest. Prüfe vor der Last die Temperaturkanäle mit `./start.sh sensors`.
 

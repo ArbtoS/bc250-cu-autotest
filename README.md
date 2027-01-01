@@ -4,15 +4,17 @@
 
 ## BC-250 CU Autotest · Beta 0.3
 
+[**User guide**](#user-guide) · [All 21 menu options](#all-21-functions)
+
 Find a candidate WGP layout for a single BC-250 running Bazzite and the TT governor. Software tests use simulated registers. Hardware validation is pending. **A live change can freeze the entire machine.** Save your work. Keep recovery access available.
 
 ```bash
 git clone https://github.com/ArbtoS/bc250-cu-autotest.git
 cd bc250-cu-autotest
-./start.sh
+./start.sh --lang en
 ```
 
-You can clone this repository without signing in to GitHub. Run as your desktop user. Start with `./start.sh --dry-run` (simulation), then `./start.sh check` (no register writes). Only proceed after reading the [operating guide](#operation-and-interpretation). Use `./start.sh quick` before `./start.sh full`. Choose English with `--lang en`. Update with `git pull --ff-only`.
+Choose **21** to simulate first. Before real load, check sensors with **2** and the system with **1**.
 
 Use `./start.sh reference` to test the active 24 CUs. For the combined scan, preview `./start.sh all --dry-run`. Read the temperature channels with `./start.sh sensors` before applying load.
 
@@ -32,6 +34,30 @@ Thanks to [WinnieLV / BC-250 CU Live Manager](https://github.com/WinnieLV/bc250-
 
 [English](#operation-and-interpretation) · [Deutsch](#betrieb-und-auswertung)
 
+## User guide
+
+**First run without hardware access**
+
+1. Open a terminal in desktop mode. Save your work before any real test. This beta has only been tested with simulated hardware. A live change can freeze the machine.
+2. Download the project once with Git. No GitHub login is required. If you already have the clone, use `cd bc250-cu-autotest` to enter it.
+
+```bash
+git clone https://github.com/ArbtoS/bc250-cu-autotest.git
+cd bc250-cu-autotest
+./start.sh --lang en
+```
+
+3. Type `21` and press Enter. Look for `*** SIMULATION ***` followed by sample results. Reopen them with `./start.sh report --dry-run --lang en`. Option 14 reads the real run.
+4. **Each action returns to the shell.** Run `./start.sh --lang en` again. Press `0` and Enter to exit. Use `--lang de` for German. The upstream editor always uses English.
+
+**From sensor readings to results**
+
+1. Read the prerequisites below before accessing hardware. Keep independent fan control running. Choose **2** and check `k10temp / Tctl` and `amdgpu / edge` individually. Distinguish current readings from shutdown thresholds. Stop here if readings are missing or implausible.
+2. Choose **1**. If `sudo` prompts for your password, enter it even though no characters appear. Check the TT maximum clock, voltage reading and list of extra WGPs. A successful read does not verify writes.
+3. **Real load starts here.** Verify that 24 CUs are active and the existing TT profile is usable up to its maximum clock. Choose **3**. Review the plan. Type exactly `YES` (German `JA`) to confirm. Any other response to this prompt cancels. Open **14** afterwards. Investigate any result other than `PASS` before proceeding.
+4. Choose **4** for a short scan or **8** for the complete run. In **8**, press Enter to use `15` minutes for the final load alone. Use **14** to review status, readings and the draft curve. Stop here for testing only. Applying results and enabling boot changes are separate decisions.
+5. Press `Ctrl+C` to interrupt a running test. Wait for restoration. If the machine freezes or rollback is unverified, reboot and follow the interruption section. At the unfinished run prompt, `ARCHIVE` archives that run to begin another. To continue instead, cancel the prompt and choose **12**.
+
 ## Before testing
 
 Use Python 3.11+, Bash, systemd, one AMDGPU render node on PCI device 1002:13fe on bus 01, UMR, libdrm, Mesa with RadeonSI, EGL and Vulkan, an active TT service and effective cooling. Check cooling locally and close GPU applications. The first check downloads three SHA-256 verified scripts, saves the TOML under `/var/lib/bc250-cu-autotest` and reads registers. The application leaves the kernel, BIOS, Secure Boot, TPM, IOMMU and CPU voltage alone.
@@ -45,20 +71,33 @@ sudo rpm-ostree install --allow-inactive umr pciutils gcc glslang vulkan-headers
 
 Reboot only after successful staging and repeat the check. Stop if packages are unavailable, UMR is blocked, the governor differs or sensor data is unreliable. Package availability on the target image is unconfirmed. Keep security features enabled. The scan requires Secure Boot and an identity group. Detected boot profiles from this project or the original manager block testing. Check any other local startup scripts separately.
 
-## Individual tests and complete run
+## All 21 functions
 
-Use `./start.sh` for the menu. Choose commands individually. Append `--dry-run` for simulation. Simulation uses separate files and cannot authorize hardware changes.
+Enter only the number in the menu. In the shell, append the command to `./start.sh`, e.g. `./start.sh single 0.1.4 --lang en`. Each WGP contains two compute units (CUs). The mask selects active WGPs. TT means the Cyan Skillfish TT governor.
 
-| Command | Coverage |
-| --- | --- |
-| `./start.sh reference` | At least 60 seconds on the active 24 CUs without switching masks or restarting the governor. |
-| `./start.sh single 0.1.4` | Reference and one extra WGP at 1500 MHz. The identifier is an example. |
-| `./start.sh quick` | Short individual and group checks at 1500 MHz. |
-| `./start.sh full` | All WGPs, combinations and endurance tests per clock with the existing voltage curve. |
-| `./start.sh undervolt` | Voltage search and final TT validation with the last fully tested mask, without rescanning WGPs. |
-| `./start.sh long --minutes 60` | At least one hour with the active 24 CUs and unchanged governor. |
-| `./start.sh long --best --minutes 60` | One hour with the verified mask and a temporary TT cap at the tested frequency. |
-| `./start.sh all` | Initial 24-CU check, full WGP search, combinations, voltage search and final TT endurance test in one run. `tune` remains an alias. |
+| No. | Menu | Command | Input and effect |
+| --- | --- | --- | --- |
+| 1 | Check system | `check` | Reads registers, downloads test scripts and backs up TT settings. Resolve errors before applying load. |
+| 2 | Show temperature channels | `sensors` | Shows sensor paths, readings and limits without load or root privileges. |
+| 3 | 24-CU reference without switching | `reference` | Tests the active stock mask for at least 60 seconds without switching. |
+| 4 | Quick scan | `quick` | Tests individual WGPs and combinations at 1500 MHz with a 30-second final load. |
+| 5 | Automatic full scan | `full` | Finds the best mask with the existing curve. At least 15 minutes of final load per clock. |
+| 6 | Undervolt verified mask only | `undervolt` | Uses a verified mask from 5 or 8. Enter minutes. Inspect the draft with 14 before installation. |
+| 7 | Endurance test | `long` | Choose `1` for active 24 CUs or `2` for the verified mask, then enter minutes. Add `--best` on the command line for 2. |
+| 8 | Complete run with undervolting and endurance test | `all` | Tests reference, WGPs, combinations, voltage and TT endurance. Enter minutes. Alias `tune`. |
+| 9 | Show last interruption | `last` | Shows the last attempt and readings. Investigate before resuming. |
+| 10 | Install tested TT draft | `accept-curve` | Replaces `/etc/cyan-skillfish-governor-tt/config.toml` after confirmation and restarts TT. Revert with 11. |
+| 11 | Restore previous TT curve | `undo-curve` | Restores the backed-up TT curve. First remove the boot service with 18 and restore 24 CUs with 16. |
+| 12 | Resume scan | `resume` | Uses the saved plan after confirmation. Omit new clocks and durations. |
+| 13 | Retest one WGP | `single` | Enter an ID from 1 as `SE.SH.WGP`, for example `0.1.4`. Tests the reference and that WGP. |
+| 14 | Show results | `report` | Reads the current hardware report. Also check 9 after interruption. |
+| 15 | Apply best result live | `apply` | Activates the verified mask immediately. Revert with 16. |
+| 16 | Restore 24 CU | `stock` | Restores 24 CUs live. Boot settings remain in effect. |
+| 17 | Persist best result | `persist` | Configures the verified mask for next boot. After a combined scan use 10 first. Revert with 18. |
+| 18 | Remove autotest boot service | `remove` | Removes only this project's boot service. Also use 16 for the live session. |
+| 19 | Recover TT profile | `recover` | Removes a leftover temporary TT profile. Reboot if register state is uncertain. |
+| 20 | Open upstream WGP editor | `editor` | Manual changes outside test logic. Move with arrows or `hjkl`, toggle with Space, review with Enter or `a`. Press `y` to confirm or `q` to quit. |
+| 21 | Simulate without hardware | `demo` | Simulates a quick scan. Results apply only to the simulation. |
 
 The stock mask must already be active for `reference`, `long` without `--best` and the start of `all`. Initial load uses the current TT profile and can reach its maximum clock. Check the sensors and profile first. The WGP search then starts at 1500 MHz by default.
 
@@ -66,13 +105,31 @@ The stock mask must already be active for `reference`, `long` without `--best` a
 
 `state.verified.json` stores the last completed full or combined result separately. `long --best` and `undervolt` require a matching test from this version. After installing a new curve run another full scan before lowering voltages again. The active report and approval commands refer to the current run.
 
+Quick uses 1500 MHz and a 30-second final load. Full runs at least 15 minutes of final load per clock. The estimate excludes Vulkan, compilation and additional combinations. The first step must be at most 1500 MHz. Temperature limits can be lowered. TT must have safe points covering the target. The test uses the next higher point's voltage as TT does and retains thermal control. A systemd drop-in under `/run` binds the profile for TT only. The service restarts on every change. Inconsistent clock readings, lost sensors, thermal limits or known competing governors stop the test.
+
+### Commands and limits
+
+Preview the complete run and report without hardware
+
+```bash
+./start.sh all --dry-run --lang en
+./start.sh report --dry-run --lang en
+```
+
+**Real load** — only after preflight checks pass. These are separate examples. The second requires a verified mask.
+
+```bash
+./start.sh full --clocks 1500,1700,1850,2000 --cpu 85 --gpu 80 --lang en
+./start.sh long --best --minutes 60 --lang en
+```
+
+Use `--clocks` with `quick`, `single`, `full` and `all`. List increasing MHz values without spaces or duplicates, starting at 500–1500 MHz and ending at most at 2000 MHz within the TT profile. `--cpu` (1–90 °C) and `--gpu` (1–85 °C) set integer stop thresholds. The example lowers both. See `./start.sh --help` for options.
+
 ## After an interruption
 
 1. Reboot after a freeze and inspect `./start.sh last`. It shows the phase, extra WGPs, mask, targets and latest available sample with UTC time. Under load samples are saved about every five seconds. Unknowns appear as `?`. A pending test does not prove a crash or defect.
 2. Check `./start.sh report` and sensors. If clocks are uncertain after a killed process, reboot or reset TT with `./start.sh recover`.
 3. Run `./start.sh resume` after investigating the cause. After confirmation an interrupted voltage baseline, reserve test or final TT load restarts from the beginning of that phase. Completed checks remain saved. Interrupted voltage search points are skipped. A failed mandatory check cannot authorize adoption. Interrupted individual WGPs are excluded as suspect. Tests never resume automatically at boot.
-
-The following applies to quick and full. Quick uses 1500 MHz and a 30-second final load. Full runs at least 15 minutes of final load per clock. The estimate excludes Vulkan, compilation and additional combinations. The first step must be at most 1500 MHz. Temperature limits can be lowered. TT must have safe points covering the target. The test uses the next higher point's voltage as TT does and retains thermal control. A systemd drop-in under `/run` binds the profile for TT only. The service restarts on every change. Inconsistent clock readings, lost sensors, thermal limits or known competing governors stop the test.
 
 ## Combined WGP and undervolting scan
 
@@ -91,10 +148,18 @@ An independent monitor samples both channels roughly every 250 ms during tests, 
 4. TT then checks the temporary draft under varying loads for at least 15 minutes. Its maximum frequency is that of the best WGP mask. Points below the starting frequency remain unchanged. The draft is stored at `/var/lib/bc250-cu-autotest/state.draft.toml`. Normal completion restores the original mask and governor. The test leaves the original TOML untouched.
 5. Review `./start.sh report`. Only a confirmed `./start.sh accept-curve` replaces the TOML and restarts TT. The safe-point table is regenerated and may lose comments. WGP activation requires separate confirmation. After a combined scan, `apply` and `persist` require the tested curve. To revert, use `remove` if necessary, then `stock` and `./start.sh undo-curve`. Rollback checks the backup and refuses to overwrite subsequent manual changes.
 
-
 ## Results and recovery
 
 `state.json` and `state.txt` sit next to the TOML backup. New runs archive previous JSON. Single-WGP retests replace the active report and cannot authorize application. Simulation uses a separate `.simulation.json` inside the clone. D denotes stock WGPs. The four masks cover SE0.SH0 through SE1.SH1, bits 0 through 4 correspond to WGPs 0 through 4.
+
+Example of one report row
+
+```text
+1500 MHz      0     1     2     3     4
+SE0.SH1       D     D     D    --  PASS
+```
+
+Column 4 of `SE0.SH1` gives ID `0.1.4` for option 13. This WGP passed at 1500 MHz. Column 3 has no individual result. The row says nothing about other clocks.
 
 1. The 24-CU reference must pass. OpenGL samples are checked against Python. Vulkan checks calculations against the CPU and repeated rendered frames for discrepancies.
 2. Each additional WGP must improve throughput individually. The threshold is over 2% per additional WGP and more than three times the sum of median absolute deviations. The final group is compared against controls with each member removed in turn. This evidence is indirect. Driver behaviour, thermal control and background activity affect results.
@@ -107,6 +172,10 @@ An independent monitor samples both channels roughly every 250 ms during tests, 
 
 To uninstall, remove the service, use `recover` if necessary, restore 24 CUs and delete the clone. Results and backups remain in `/var/lib/bc250-cu-autotest`. Archive them before removal. If needed, use `rpm-ostree uninstall` only for packages layered for these tests and reboot.
 
+### Updating
+
+Finish running tests and any planned resume before changing versions. Save results you need. Run `git pull --ff-only` in the project folder. Reopen `./start.sh --lang en`, verify the version and repeat options 2 and 1.
+
 ## Validation · 01.01.2027
 
 Beta 0.3 adds standalone modes, a complete run and interruption reporting. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use “remove” and optionally “persist” after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
@@ -117,15 +186,17 @@ Beta 0.3 adds standalone modes, a complete run and interruption reporting. The m
 
 ## BC-250 CU Autotest · Beta 0.3
 
+[**Technische Bedienungsanleitung**](#technische-bedienungsanleitung) · [Alle 21 Menüpunkte](#alle-21-funktionen)
+
 Das Werkzeug sucht eine WGP-Belegung für einen einzelnen BC-250 mit Bazzite und TT-Governor. Die Softwaretests verwenden simulierte Register. Die Hardwareprüfung steht aus. **Eine Live-Änderung kann den Rechner vollständig blockieren.** Sichere offene Arbeiten und halte einen Rückweg bereit.
 
 ```bash
 git clone https://github.com/ArbtoS/bc250-cu-autotest.git
 cd bc250-cu-autotest
-./start.sh
+./start.sh --lang de
 ```
 
-Du kannst das Repository ohne GitHub-Anmeldung klonen. Starte als normaler Desktop-Benutzer. Probiere zuerst `./start.sh --dry-run` für die Simulation und dann `./start.sh check` ohne Registerschreibzugriffe. Lies vor dem ersten Lasttest die [Betriebsanleitung](#betrieb-und-auswertung). Beginne mit `./start.sh quick` vor `./start.sh full`. Mit `--lang de` wählst du Deutsch. Das Update erfolgt mit `git pull --ff-only`.
+Wähle zuerst **21** für die Simulation. Prüfe vor echter Last die Sensoren mit **2** und das System mit **1**.
 
 Mit `./start.sh reference` prüfst du die aktiven 24 CU. Mit `./start.sh all --dry-run` simulierst du den Kombitest. Prüfe vor der Last die Temperaturkanäle mit `./start.sh sensors`.
 
@@ -145,6 +216,30 @@ Danke an [WinnieLV / BC-250 CU Live Manager](https://github.com/WinnieLV/bc250-c
 
 [English](#operation-and-interpretation) · [Deutsch](#betrieb-und-auswertung)
 
+## Technische Bedienungsanleitung
+
+**Erster Start ohne Hardwarezugriff**
+
+1. Öffne im Desktop-Modus ein Terminal. Sichere offene Arbeiten vor einem echten Test. Die Beta wurde bisher nur mit simulierter Hardware geprüft. Eine Live-Änderung kann den Rechner blockieren.
+2. Lade das Projekt einmalig mit Git herunter. Eine GitHub-Anmeldung ist nicht erforderlich. Wenn der Ordner schon existiert, wechsle direkt mit `cd bc250-cu-autotest` hinein.
+
+```bash
+git clone https://github.com/ArbtoS/bc250-cu-autotest.git
+cd bc250-cu-autotest
+./start.sh --lang de
+```
+
+3. Tippe `21` und drücke die Eingabetaste. Es erscheint `*** SIMULATION ***`, danach die Auswertung mit Beispieldaten. Mit `./start.sh report --dry-run --lang de` öffnest du diesen Bericht erneut. Menüpunkt 14 liest dagegen den echten Lauf.
+4. **Nach jeder Aktion landest du wieder im Terminal.** Starte `./start.sh --lang de` erneut. Mit `0` und Eingabetaste verlässt du das Menü. `--lang en` wählt Englisch. Der Originaleditor ist immer englisch.
+
+**Vom ersten Messwert zum Testergebnis**
+
+1. Lies vor dem Hardwarezugriff die Voraussetzungen unten. Lass die unabhängige Lüftersteuerung laufen. Wähle **2** und prüfe `k10temp / Tctl` und `amdgpu / edge` einzeln. Prüfe Messwerte und Abschaltgrenzen getrennt. Bei fehlenden oder unplausiblen Werten hier aufhören.
+2. Wähle **1**. Bei einer `sudo`-Abfrage gib dein Benutzerpasswort ein. Dabei erscheinen normalerweise keine Zeichen. Prüfe den TT-Höchsttakt, die Spannungsanzeige und die Liste der zusätzlichen WGPs. Ein erfolgreicher Lesetest bestätigt noch keinen Schreibzugriff.
+3. **Jetzt beginnt echte Last.** Prüfe zuerst, dass 24 CU aktiv sind und das vorhandene TT-Profil bis zum Höchsttakt verwendbar ist. Wähle **3**. Lies den angezeigten Plan. Bestätige eine Freigabe nur mit exakt `JA` (englisch `YES`). Jede andere Eingabe bei dieser Abfrage bricht ab. Öffne danach **14**. Bei fehlendem `PASS` zuerst die Ursache klären.
+4. Wähle **4** für einen kurzen Versuch oder **8** für den gesamten Ablauf. Bei **8** übernimmt die Eingabetaste `15` Minuten für die Abschlusslast. Das ist nur der letzte Teil des Laufs. Mit **14** prüfst du anschließend Status, Messwerte und Kurvenentwurf. Für eine reine Prüfung bist du hier fertig. Übernahme und Autostart sind separate Entscheidungen.
+5. Mit `Strg+C` kannst du einen laufenden Test abbrechen. Warte die Rückstellung ab. Bleibt der Rechner hängen oder ist die Rückkehr ungeprüft, starte neu und lies den Abschnitt zur Unterbrechung. Bei einem offenen Lauf bedeutet `ARCHIVE`, dass du ihn zugunsten eines neuen Laufs archivierst. Für eine Fortsetzung brich die Abfrage ab und wähle **12**.
+
 ## Vor dem ersten Test
 
 Vorausgesetzt sind Python ab 3.11, Bash, systemd, ein einzelner AMDGPU-Renderknoten am PCI-Gerät 1002:13fe auf Bus 01, UMR, libdrm, Mesa mit RadeonSI, EGL und Vulkan, ein aktiver TT-Dienst und eine funktionierende Kühlung. Prüfe die Kühlung vor Ort. Schließe GPU-Anwendungen. Der erste Systemcheck lädt drei per SHA-256 geprüfte Skripte und sichert die TOML unter `/var/lib/bc250-cu-autotest`. Die Register werden dabei gelesen. Das Programm ändert weder Kernel, BIOS, Secure Boot, TPM, IOMMU noch CPU-Spannung.
@@ -158,20 +253,33 @@ sudo rpm-ostree install --allow-inactive umr pciutils gcc glslang vulkan-headers
 
 Nur bei erfolgreicher Vormerkung neu starten und erneut prüfen. Bei fehlenden Paketen, blockiertem UMR, abweichendem Governor oder falschen Sensordaten anhalten. Die Verfügbarkeit der Pakete im Zielimage ist offen. Keine Schutzfunktion abschalten. Der Test verlangt Secure Boot und eine Identity-Gruppe. Erkannte Startprofile des Originalmanagers oder dieses Projekts sperren Tests. Prüfe andere lokale Startskripte separat.
 
-## Einzeltests und Gesamtlauf
+## Alle 21 Funktionen
 
-Starte `./start.sh` für das Menü. Wähle die folgenden Befehle einzeln. Für eine Simulation hänge `--dry-run` an. Die Simulation nutzt eigene Dateien und liefert keine Hardwarefreigabe.
+Gib im Menü nur die Nummer ein. Im Terminal verwendest du den Befehl hinter `./start.sh`, etwa `./start.sh single 0.1.4 --lang de`. Ein WGP umfasst zwei Compute Units (CU). Die Maske legt die aktiven WGPs fest. TT ist der Cyan Skillfish TT-Governor.
 
-| Befehl | Umfang |
-| --- | --- |
-| `./start.sh reference` | 60 Sekunden Mindestlast mit den aktiven 24 CU. Kein Maskenwechsel und kein Neustart des Governors. |
-| `./start.sh single 0.1.4` | Referenz und ein zusätzliches WGP bei 1500 MHz. Die Kennung ist ein Beispiel. |
-| `./start.sh quick` | Kurze Einzel- und Gruppenprüfung bei 1500 MHz. |
-| `./start.sh full` | Alle WGPs, Kombinationen und Dauerlast je Taktstufe mit bestehender Spannungskurve. |
-| `./start.sh undervolt` | Spannungssuche und TT-Abschlussprüfung mit der zuletzt vollständig geprüften Maske, ohne erneute WGP-Suche. |
-| `./start.sh long --minutes 60` | Eine Stunde Mindestlast mit den aktiven 24 CU und unverändertem Governor. |
-| `./start.sh long --best --minutes 60` | Eine Stunde mit der geprüften Maske und einer temporären TT-Obergrenze beim geprüften Takt. |
-| `./start.sh all` | 24-CU-Prüfung, vollständige WGP-Suche, Kombinationen, Spannungssuche und abschließender Langzeittest mit TT in einem Durchgang. `tune` bleibt als Alias verfügbar. |
+| Nr. | Menü | Befehl | Bedienung und Wirkung |
+| --- | --- | --- | --- |
+| 1 | System prüfen | `check` | Liest Register, lädt Prüfskripte und sichert die TT-Konfiguration. Bei Fehlern vor der Last anhalten. |
+| 2 | Temperaturkanäle anzeigen | `sensors` | Zeigt Sensorpfade, Messwerte und Grenzen ohne Last oder Root-Rechte. |
+| 3 | 24-CU-Referenz ohne Umschaltung | `reference` | Prüft die aktive Werksmaske mindestens 60 Sekunden ohne Umschaltung. |
+| 4 | Schnelltest | `quick` | Prüft einzelne WGPs und Kombinationen bei 1500 MHz mit 30 Sekunden Abschlusslast. |
+| 5 | Automatischer Volltest | `full` | Sucht die beste Maske mit bestehender Kurve. Mindestens 15 Minuten Abschlusslast je Taktstufe. |
+| 6 | Nur Undervolting mit geprüfter Maske | `undervolt` | Verwendet die geprüfte Maske aus 5 oder 8. Minuten eingeben. Entwurf vor der Übernahme mit 14 prüfen. |
+| 7 | Langzeittest | `long` | `1` für aktive 24 CU oder `2` für die geprüfte Maske wählen, dann Minuten eingeben. Direktbefehl für 2 mit `--best` ergänzen. |
+| 8 | Gesamtlauf mit Undervolting und Langzeittest | `all` | Prüft Referenz, WGPs, Kombinationen, Spannung und TT-Dauerlast. Minuten eingeben. Auch als `tune` verfügbar. |
+| 9 | Letzten Abbruch anzeigen | `last` | Zeigt letzten Versuch und Messwerte. Vor dem Fortsetzen Ursache prüfen. |
+| 10 | Geprüften TT-Entwurf übernehmen | `accept-curve` | Ersetzt nach Bestätigung `/etc/cyan-skillfish-governor-tt/config.toml` und startet TT neu. Rückweg über 11. |
+| 11 | Vorherige TT-Kurve wiederherstellen | `undo-curve` | Stellt die gesicherte TT-Kurve wieder her. Zuerst eigene Startautomatik mit 18 entfernen und mit 16 auf 24 CU gehen. |
+| 12 | Test fortsetzen | `resume` | Verwendet nach Bestätigung den gespeicherten Testplan. Keine neuen Takte oder Zeiten eingeben. |
+| 13 | Ein WGP erneut testen | `single` | Kennung aus 1 als `SE.SH.WGP` eingeben, etwa `0.1.4`. Prüft Referenz und dieses WGP. |
+| 14 | Ergebnisse anzeigen | `report` | Liest den aktuellen echten Bericht. Bei Abbruch zusätzlich 9 prüfen. |
+| 15 | Bestes Ergebnis live anwenden | `apply` | Aktiviert die geprüfte Maske sofort. Mit 16 zurücksetzen. |
+| 16 | 24 CU wiederherstellen | `stock` | Stellt live 24 CU her. Eine Startautomatik bleibt bestehen. |
+| 17 | Bestes Ergebnis für den Start speichern | `persist` | Richtet die geprüfte Maske für den nächsten Start ein. Nach einem Kombitest zuerst 10. Rückweg über 18. |
+| 18 | Eigene Startautomatik entfernen | `remove` | Entfernt nur den eigenen Startdienst. Für die laufende Sitzung zusätzlich 16 wählen. |
+| 19 | Temporäres TT-Profil entfernen | `recover` | Entfernt ein verbliebenes temporäres TT-Profil. Bei unklarer Registerlage neu starten. |
+| 20 | Originalen WGP-Editor öffnen | `editor` | Manueller Eingriff außerhalb der Testlogik. Pfeile oder `hjkl` bewegen, Leertaste schaltet um, Enter oder `a` zeigt die Auswahl zur Prüfung. `y` bestätigt, `q` beendet. |
+| 21 | Simulation ohne Hardware | `demo` | Simuliert den Schnelltest. Das Ergebnis gilt nur für die Simulation. |
 
 Für `reference`, `long` ohne `--best` und den Beginn von `all` muss die Werksmaske schon aktiv sein. Die Eingangslast läuft mit dem vorhandenen TT-Profil und kann dessen Höchsttakt erreichen. Prüfe deshalb zuerst die Sensoren und das Profil. Die WGP-Suche beginnt anschließend standardmäßig bei 1500 MHz.
 
@@ -179,13 +287,31 @@ Für `reference`, `long` ohne `--best` und den Beginn von `all` muss die Werksma
 
 `state.verified.json` bewahrt das Ergebnis des letzten abgeschlossenen Voll- oder Gesamttests separat. `long --best` und `undervolt` benötigen einen passenden Prüfstand derselben Programmversion. Nach einer übernommenen Spannungsänderung ist vor einer weiteren Absenkung ein neuer Volltest erforderlich. Die aktuelle Auswertung und die Freigabe zur Übernahme beziehen sich jeweils auf den aktiven Lauf.
 
+Der Schnelltest nutzt 1500 MHz und 30 Sekunden Abschlusslast. Der Volltest prüft je Takt mindestens 15 Minuten Abschlusslast. Die Restzeit schätzt die noch geplante Last ohne Vulkan, Kompilierung und zusätzliche Kombinationen. Die erste Stufe darf höchstens 1500 MHz betragen. Die Obergrenzen lassen sich absenken. TT muss die Stützpunkte bis zum Zieltakt enthalten. Der Test verwendet die Spannung des nächsthöheren Punktes gemäß TT und lässt die Temperaturregelung bestehen. Ein systemd-Drop-in unter `/run` bindet das Profil ausschließlich für TT ein. Der Dienst startet bei jedem Wechsel neu. Der Test bricht bei unplausibler Taktmessung, Sensorausfall, Temperaturgrenze oder Konflikten mit bekannten Reglern ab.
+
+### Befehle und Grenzen
+
+Gesamtlauf und Bericht ohne Hardware ausprobieren
+
+```bash
+./start.sh all --dry-run --lang de
+./start.sh report --dry-run --lang de
+```
+
+**Echte Last** — nur nach erfolgreicher Vorprüfung. Die Beispiele sind getrennte Aufrufe. Der zweite setzt eine geprüfte Maske voraus.
+
+```bash
+./start.sh full --clocks 1500,1700,1850,2000 --cpu 85 --gpu 80 --lang de
+./start.sh long --best --minutes 60 --lang de
+```
+
+`--clocks` gilt für `quick`, `single`, `full` und `all`. Gib MHz aufsteigend ohne Leerzeichen und Wiederholungen an, beginnend bei 500 bis 1500 MHz und höchstens bis 2000 MHz innerhalb des TT-Profils. `--cpu` (1–90 °C) und `--gpu` (1–85 °C) setzen ganze Gradwerte für den Abbruch. Die Beispiele senken beide Grenzen. Alle Optionen zeigt `./start.sh --help`.
+
 ## Nach einer Unterbrechung
 
 1. Starte nach einem Stillstand neu und prüfe `./start.sh last`. Die Anzeige enthält Phase, zusätzliche WGPs, Maske, Sollwerte und die letzte verfügbare Messung mit UTC-Zeit. Die Lastmessung wird etwa alle fünf Sekunden gespeichert. Unbekannte Werte erscheinen als `?`. Ein offener Versuch beweist keinen Absturz und keinen Defekt.
 2. Prüfe `./start.sh report` und die Sensoren. Bei unklarer Taktlage nach einem Prozessabbruch zuerst neu starten oder TT mit `./start.sh recover` zurücksetzen.
 3. Starte `./start.sh resume` erst nach Klärung der Ursache. Nach Bestätigung wird eine unterbrochene Spannungsreferenz, Reserveprüfung oder TT-Abschlusslast jeweils vollständig wiederholt. Zuvor abgeschlossene Prüfpunkte bleiben erhalten. Ein unterbrochener Spannungssuchpunkt wird ausgelassen. Ein tatsächlich fehlgeschlagener Pflichtversuch erhält keine Freigabe. Unterbrochene Einzel-WGPs werden als verdächtig ausgeschlossen. Der Test startet niemals automatisch beim Booten.
-
-Für quick und full gilt Folgendes. Der Schnelltest nutzt 1500 MHz und 30 Sekunden Abschlusslast. Der Volltest prüft je Takt mindestens 15 Minuten Abschlusslast. Die Restzeit schätzt die noch geplante Last ohne Vulkan, Kompilierung und zusätzliche Kombinationen. Die erste Stufe darf höchstens 1500 MHz betragen. Die Obergrenzen lassen sich absenken. TT muss die Stützpunkte bis zum Zieltakt enthalten. Der Test verwendet die Spannung des nächsthöheren Punktes gemäß TT und lässt die Temperaturregelung bestehen. Ein systemd-Drop-in unter `/run` bindet das Profil ausschließlich für TT ein. Der Dienst startet bei jedem Wechsel neu. Der Test bricht bei unplausibler Taktmessung, Sensorausfall, Temperaturgrenze oder Konflikten mit bekannten Reglern ab.
 
 ## WGP-Test und Undervolting in einem Lauf
 
@@ -204,10 +330,18 @@ Eine unabhängige Überwachung liest beide Kanäle im Abstand von etwa 250 ms, a
 4. Zum Schluss prüft TT den temporären Entwurf mindestens 15 Minuten unter Lastwechseln. Die Obergrenze des Entwurfs ist der Takt der besten WGP-Maske. Niedrigere Punkte unter dem Starttakt bleiben erhalten. Die Testdatei liegt unter `/var/lib/bc250-cu-autotest/state.draft.toml`. Nach normalem Abschluss sind Ausgangsmaske und TT wiederhergestellt. Die Original-TOML bleibt während des Tests unangetastet.
 5. Prüfe `./start.sh report`. Nur `./start.sh accept-curve` mit Bestätigung ersetzt die TOML und startet TT neu. Die Tabelle der Stützpunkte wird neu geschrieben, Kommentare darin können entfallen. Die WGP-Maske wird separat bestätigt. Nach einem Kombitest setzen `apply` und `persist` die geprüfte Kurve voraus. Für den Rückweg gegebenenfalls zuerst `remove`, dann `stock` und `./start.sh undo-curve` verwenden. Der Rückweg prüft die Sicherung und verweigert das Überschreiben nachträglicher manueller Änderungen.
 
-
 ## Ergebnisse und Wiederaufnahme
 
-`state.json` und `state.txt` liegen neben der TOML-Sicherung. Ein Folgelauf archiviert den vorherigen JSON-Stand. Ein Einzeltest ersetzt die aktive Auswertung und erlaubt keine Übernahme. Die Simulation verwendet getrennt `.simulation.json` im Klon. D bezeichnet die Werks-WGPs. Die vier Masken stehen für SE0.SH0 bis SE1.SH1, Bit 0 bis 4 entspricht WGP 0 bis 4.
+`state.json` und `state.txt` liegen neben der TOML-Sicherung. Ein Folgelauf archiviert den vorherigen JSON-Stand. `reference`, `single`, `quick` und `long` ersetzen die aktive Auswertung und erlauben keine Übernahme. Die Simulation verwendet getrennt `.simulation.json` im Klon. D bezeichnet die Werks-WGPs. Die vier Masken stehen für SE0.SH0 bis SE1.SH1, Bit 0 bis 4 entspricht WGP 0 bis 4.
+
+Lesebeispiel für eine Zeile im Bericht
+
+```text
+1500 MHz      0     1     2     3     4
+SE0.SH1       D     D     D    --  PASS
+```
+
+Spalte 4 in Zeile `SE0.SH1` ergibt die Kennung `0.1.4` für Menüpunkt 13. Dieses WGP hat bei 1500 MHz bestanden. Für Spalte 3 fehlt ein Einzelresultat. Die Zeile sagt nichts über andere Takte aus.
 
 1. Die 24-CU-Referenz muss fehlerfrei laufen. Der OpenGL-Test vergleicht Stichproben mit Python. Vulkan prüft Rechenwerte gegen die CPU und wiederholte Grafikbilder auf Abweichungen.
 2. Jedes zusätzliche WGP muss einzeln mehr Durchsatz zeigen. Gefordert sind über 2 % pro zusätzlichem WGP und mehr als die dreifache Summe der medianen absoluten Abweichungen. Bei der Endauswahl wird jedes WGP auch einzeln aus der Gruppe entfernt und der Durchsatz verglichen. Das ist ein indirekter Nachweis. Treiber, thermische Regelung und Hintergrundlast beeinflussen die Messung.
@@ -219,6 +353,10 @@ Eine unabhängige Überwachung liest beide Kanäle im Abstand von etwa 250 ms, a
 `apply` aktiviert das beste Ergebnis live. `persist` speichert es separat für den nächsten Start. Beide verlangen einen abgeschlossenen Volltest beim maximalen TT-Stützpunkt und eine erneute Bestätigung. Sie ändern den Governor nicht dauerhaft. Der eigene Dienst prüft Kernel und TOML und setzt vor dem Schreiben eine Startsperre. Sie fällt nach 120 Sekunden erfolgreicher Laufzeit weg. Spätere Abstürze erfasst diese Sperre nicht. Bei Startproblemen im Bootmenü einmalig `systemd.mask=bc250-cu-autotest.service` an die Kernelzeile anhängen. Dann `./start.sh remove` und `./start.sh stock` ausführen. Der englische Originaleditor unter `editor` erlaubt manuelle Änderungen außerhalb der Testlogik.
 
 Vor der Deinstallation den eigenen Dienst entfernen, gegebenenfalls `recover` verwenden, 24 CU herstellen und den Klon entfernen. Ergebnisse und Sicherungen bleiben unter `/var/lib/bc250-cu-autotest`. Entferne sie erst nach eigener Archivierung. Nur für diesen Test hinzugefügte Pakete gegebenenfalls mit `rpm-ostree uninstall` entfernen und neu starten.
+
+### Aktualisieren
+
+Beende laufende Tests. Sichere benötigte Ergebnisse und schließe eine gewünschte Fortsetzung vor dem Versionswechsel ab. Führe im Projektordner `git pull --ff-only` aus. Öffne danach `./start.sh --lang de` und prüfe die Version sowie die Punkte 2 und 1 erneut.
 
 ## Prüfstand · 01.01.2027
 

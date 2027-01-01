@@ -5,7 +5,7 @@ import os
 import time
 from pathlib import Path
 
-VERSION = "Beta 0.1"
+VERSION = "Beta 0.2"
 CLOCKS = [1500, 1700, 1850, 2000]
 LIMITS = [90, 85]  # CPU und GPU Edge in °C
 # Mindestdauer der ALU-Last in Sekunden. Im Abschlusstest laufen beide Pipelines wiederholt.
@@ -74,7 +74,9 @@ class Session:
         if active:
             active.update(status="SUSPECT", reason="interrupted", interrupted=True)
             self.data.setdefault("interruptions", []).append(active)
-            if active["extra"] and active["phase"] != "restore":
+            if active["phase"] in ("baseline","search","reserve","dynamic"):
+                self.data.setdefault("probes",{})[active["key"]]=active
+            elif active["extra"] and active["phase"] != "restore":
                 self.rows[active["key"]] = active
             self.data["active"] = None
             self.save()
@@ -95,6 +97,9 @@ class Session:
                         for m in self.plan["clocks"] if m>=mhz and mode!="single")
         eta = (remaining+1)*SECONDS[mode] + soak_left*(SOAK.get(mode,0)-SECONDS[mode])
         print(f"[{len(self.rows)+1}] {key} | {row['cu']} CU | ~{eta} s + Vulkan", flush=True)
+        if self.plan.get("tune"):
+            from curve import baseline
+            row["mv"]=baseline(self.hw.raw,mhz)
         self.data["active"] = row
         self.save()
         start = time.monotonic()
@@ -143,6 +148,28 @@ class Session:
         return row
 
     def execute(self):
+        """Temperaturen auch bei Pausen, Registerwechseln, Dienstwechseln und Rückstellung prüfen."""
+        if not hasattr(self.hw,"temperatures"):
+            return self.run_plan()
+        from safety import Watch
+        if self.data["finished"]:
+            raise Stop("finished")
+        watch=Watch(self.hw)
+        if "thermal" in self.data:
+            self.data.setdefault("thermal_history",[]).append(self.data["thermal"])
+        self.data["thermal"]=watch.stats
+        try:
+            with watch:
+                self.run_plan()
+        except BaseException as exc:
+            self.data["finished"]=False
+            self.data["abort"]=str(exc) or type(exc).__name__
+            self.save()
+            raise
+        self.data["finished"]=True
+        self.save()
+
+    def run_plan(self):
         """Je Takt absteigend nach Größe suchen. Nur eine bestandene Dauerlast zählt."""
         if self.data["hardware"] != self.hw.info or self.data["version"] != VERSION:
             raise Stop("Hardware / software / configuration mismatch")
@@ -151,6 +178,7 @@ class Session:
         self.recover()
         self.data.pop("abort", None)
         self.data["best"] = None
+        self.data.pop("curve",None)
         candidates = hidden(self.hw.base)
         single = self.plan.get("single")
         if single:
@@ -165,7 +193,8 @@ class Session:
         try:
             for mhz in clocks:
                 self.hw.guard()
-                self.hw.clock(mhz)
+                if not self.plan.get("tune"):
+                    self.hw.clock(mhz)
                 # Auch nach Wiederaufnahme vor der ersten Last den Werkszustand setzen.
                 self.data["active"] = dict(phase="restore", extra=[], mhz=mhz)
                 self.save()
@@ -173,6 +202,14 @@ class Session:
                 self.hw.check(self.hw.base)
                 self.data["active"] = None
                 self.save()
+                if self.plan.get("tune"):
+                    from curve import baseline
+                    mv=baseline(self.hw.raw,mhz)
+                    self.data["active"]=dict(phase="clock",extra=[],mhz=mhz,mv=mv)
+                    self.save()
+                    self.hw.fixed_clock(mhz,mv)
+                    self.data["active"]=None
+                    self.save()
                 ref = self.trial("reference", mhz, [])
                 if ref["status"] != "PASS":
                     raise Stop("24 CU reference")
@@ -215,6 +252,9 @@ class Session:
                     break
                 else:
                     raise Stop("soak")
+            if self.plan.get("tune"):
+                from curve import tune
+                tune(self)
         except BaseException as exc:
             self.data["abort"] = str(exc) or type(exc).__name__
             self.save()
@@ -227,8 +267,9 @@ class Session:
                 self.hw.restore()
             self.data["rollback_pending"] = False
             self.save()
-        self.data["finished"] = True
-        self.save()
+        if not hasattr(self.hw,"temperatures"):
+            self.data["finished"] = True
+            self.save()
 
 
 class Demo:
@@ -236,6 +277,17 @@ class Demo:
     base = [7]*4
     info = {"simulation": True, "base": base}
     original = base
+    @property
+    def raw(self):
+        from curve import SIM_CONFIG
+        return SIM_CONFIG
+
+    def fixed_clock(self,mhz,mv):
+        self.mhz,self.mv=mhz,mv
+
+    def dynamic(self,draft):
+        self.draft=draft
+
     def guard(self):
         pass
 
@@ -253,5 +305,8 @@ class Demo:
         self.set(self.original)
 
     def test(self, row, duration):
+        if row["phase"]=="search":
+            from curve import baseline
+            return dict(errors=int(row["mv"]<=baseline(self.raw,row["mhz"])-30))
         extra = row["extra"]
         return dict(rate=120+10*len(extra), mad=0, errors=int({"0.0.3","0.0.4"} <= set(extra)))

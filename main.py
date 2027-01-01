@@ -12,8 +12,12 @@ DE = os.getenv("LANG","").startswith("de")
 DEMO = Path(".simulation.json")
 ACTIONS = {
     "check": ("System prüfen", "Check system"),
+    "sensors": ("Temperaturkanäle anzeigen", "Show temperature channels"),
     "quick": ("Schnelltest", "Quick scan"),
     "full": ("Automatischer Volltest", "Automatic full scan"),
+    "tune": ("Kombitest mit Spannungsentwurf", "Combined scan and voltage draft"),
+    "accept-curve": ("Geprüften TT-Entwurf übernehmen", "Install tested TT draft"),
+    "undo-curve": ("Vorherige TT-Kurve wiederherstellen", "Restore previous TT curve"),
     "resume": ("Test fortsetzen", "Resume scan"),
     "single": ("Ein WGP erneut testen", "Retest one WGP"),
     "report": ("Ergebnisse anzeigen", "Show results"),
@@ -42,7 +46,7 @@ def report(data):
     """Pro Takt eine Matrix. Nur abgeschlossene Läufe zeigen ein Endergebnis."""
     base = data["hardware"]["base"]
     rows = data["results"]
-    lines = [VERSION, tr("Werk", "Stock")+" = D | -- = UNTESTED | SE.SH / WGP",
+    lines = [data["version"], tr("Werk", "Stock")+" = D | -- = UNTESTED | SE.SH / WGP",
              "SPI "+str(data.get("original",base)[:4])]
     if data["hardware"].get("simulation"):
         lines.insert(0,"*** SIMULATION ***")
@@ -68,13 +72,23 @@ def report(data):
         lines.append(tr("Bester Testwert","Best observed")+f" ({data['plan']['mode']}) "
                      +f"{best['cu']} CU | {best['mhz']} MHz | "+",".join(map(hex,best["mask"])))
         lines.append("Peak °C / MHz / mV / W "+str(best["measurements"][0].get("peak","—")))
+    if data.get("thermal"):
+        lines.append(tr("Temperaturspitzen °C und Messungen ","Temperature peaks °C and readings ")+str(data["thermal"]))
+    for key,probe in data.get("probes",{}).items():
+        if probe["status"]!="PASS":
+            lines.append(f"{key} {probe['status']} {probe.get('reason','')}")
+    if data.get("curve") and data["finished"]:
+        lines.append(tr("TT-Entwurf · MHz -> mV","TT draft · MHz -> mV"))
+        for f,v in data["curve"]["points"].items():
+            lines.append(f"  {f} -> {v}")
+        lines.append(tr("TT-Höchsttakt","TT maximum")+f" {best['mhz']} MHz")
     lines.append(tr("WGP-Last indirekt über Durchsatz. Kein Defektnachweis.",
                     "WGP activity inferred from throughput. No proof of defects."))
     return "\n".join(lines)
 
 
 def plan_for(args):
-    clocks = args.clocks or (CLOCKS if args.action=="full" else CLOCKS[:1])
+    clocks = args.clocks or (CLOCKS if args.action in ("full","tune") else CLOCKS[:1])
     if (not clocks or clocks!=sorted(set(clocks)) or not 500<=clocks[0]<=1500
             or clocks[-1]>2000 or not 1<=args.cpu<=90 or not 1<=args.gpu<=85):
         raise Stop("MHz 500–1500 … 2000 / CPU 1–90 / GPU 1–85")
@@ -83,7 +97,9 @@ def plan_for(args):
         single = args.wgp or input("SE.SH.WGP > ")
         if single not in NAMES:
             raise Stop("SE.SH.WGP")
-    return dict(mode=args.action,clocks=clocks,limits=[args.cpu,args.gpu],single=single)
+    combined=args.action=="tune"
+    return dict(mode="full" if combined else args.action,clocks=clocks,limits=[args.cpu,args.gpu],
+                single=single,tune=combined)
 
 
 def scan(path, hw, plan):
@@ -93,7 +109,11 @@ def scan(path, hw, plan):
             if input(tr("Lauf archivieren? ARCHIVE oder ./start.sh resume > ","Archive run? ARCHIVE or ./start.sh resume > "))!="ARCHIVE":
                 raise Stop("./start.sh resume")
         if not isinstance(hw,Demo):
-            path.rename(path.with_name(f"run-{time.time_ns()}.json"))
+            archive=path.with_name(f"run-{time.time_ns()}.json")
+            path.rename(archive)
+            draft=path.with_suffix(".draft.toml")
+            if draft.exists():
+                draft.rename(archive.with_suffix(".draft.toml"))
     session = Session(path,hw,plan)
     try:
         session.execute()
@@ -129,12 +149,18 @@ def main():
         if args.action=="report":
             print(report(json.loads(DEMO.read_text())))
             return
-        if args.action not in ("single","full","resume"):
+        if args.action in ("accept-curve","undo-curve","apply","persist","remove","editor","stock","recover"):
+            raise Stop("--dry-run quick | full | tune | single | resume | report")
+        if args.action not in ("single","full","resume","tune"):
             args.action="quick"
         scan(DEMO,Demo(),None if args.action=="resume" else plan_for(args))
         return
     if sys.platform!="linux":
         raise Stop("Linux / Bazzite")
+    if args.action=="sensors":
+        import linux as hw
+        hw.show_channels(*hw.channels(),plan_for(args)["limits"])
+        return
     if os.geteuid():
         cmd=["sudo","--","python3","-B","-E","-s","main.py",args.action,"--lang",tr("de","en"),
              "--cpu",str(args.cpu),"--gpu",str(args.gpu)]
@@ -157,7 +183,7 @@ def main():
         print(report(json.loads(path.read_text())))
         return
     if action=="recover":
-        if hw.OVERRIDE.exists() or hw.TEMP.exists():
+        if hw.OVERRIDE.exists() or hw.TEMP.exists() or hw.FIXED.exists():
             confirm(action)
             hw.reset_clock()
         return
@@ -177,23 +203,43 @@ def main():
         hw.apply(board,board.base)
         return
     saved = None
-    if action in ("apply","persist","resume"):
+    if action in ("apply","persist","resume","accept-curve"):
         saved=json.loads(path.read_text())
         plan=saved["plan"]
     else:
         plan=plan_for(args)
+    if action=="undo-curve":
+        plan=dict(clocks=[],limits=LIMITS)
     board=hw.Board(plan)
     print(board.info,"SPI",board.original[:4],board.sample())
     print(tr("Zusätzliche WGPs", "Additional WGPs"),hidden(board.base))
 
     if action=="check":
+        print(tr("Kombitest-Voraussetzungen","Combined test prerequisites"),hw.tune_status(board))
         print("OK | "+tr("Lesetest. Schreibzugriff ungeprüft.","Read test. Writes unverified."))
         return
-    if action in ("apply","persist"):
+    if action=="undo-curve":
+        original=hw.previous_curve(board)
+        print(hw.points(original))
+        confirm(action)
+        hw.replace_curve(board,original)
+        return
+    if action in ("apply","persist","accept-curve"):
         print(report(saved))
         best=saved["best"]
+        if action=="accept-curve":
+            draft=hw.validated_draft(board,saved,path)
+            print(hw.points(draft))
+            print(tr("Ersetzt die TT-Kurve einschließlich Höchsttakt. WGP-Maske bleibt unverändert.",
+                     "Replaces TT curve including maximum frequency. WGP mask unchanged."))
+            confirm(action)
+            hw.replace_curve(board,draft,remember=True)
+            return
+        expected=saved["hardware"].copy()
+        if plan.get("tune"):
+            expected["toml"]=saved.get("curve",{}).get("sha256")
         if (saved["version"]!=VERSION or not saved["finished"] or plan["mode"]!="full"
-            or saved["hardware"]!=board.info or not best or best["status"]!="PASS"
+            or expected!=board.info or not best or best["status"]!="PASS"
             or best["phase"]!="soak" or best["mask"]!=mask(board.base,best["extra"])
             or best["mhz"]!=hw.maximum(board.raw)):
             raise Stop(tr("Volltest beim TT-Höchsttakt erforderlich.","Full test at TT maximum required."))
@@ -204,6 +250,11 @@ def main():
             hw.apply(board,best["mask"])
         return
     print(plan)
+    if plan.get("tune") and max(plan["clocks"])>hw.maximum(board.raw):
+        raise Stop("TT MHz / --clocks")
+    if plan.get("tune"):
+        print(tr("TT wird zeitweise gestoppt. Feste GPU-Werte, danach Absenkung bis 40 mV. Kein automatisches Speichern in /etc.",
+                 "TT stops temporarily. Fixed GPU settings, then up to 40 mV reduction. No automatic write to /etc."))
     confirm(action)
     scan(path,board,None if saved else plan)
 

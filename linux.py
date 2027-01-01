@@ -18,7 +18,9 @@ import urllib.request
 from functools import reduce
 from operator import or_
 from pathlib import Path
-from core import atomic, Stop
+from core import atomic, Stop, VERSION, mask
+from curve import DEPTH, READBACK, baseline, points, render
+from safety import Watch
 
 ROOT = Path("/var/lib/bc250-cu-autotest")
 GPU = Path("/sys/bus/pci/devices/0000:01:00.0")
@@ -26,6 +28,7 @@ TT = "cyan-skillfish-governor-tt"
 FAN = "bc250-fancurve"
 CONFIG = Path("/etc") / TT / "config.toml"
 OVERRIDE = Path("/run/systemd/system") / (TT+".service.d") / "91-cu-autotest.conf"
+FIXED = Path("/run/bc250-cu-autotest.fixed")
 TEMP = Path("/run/bc250-cu-autotest.toml")
 SERVICE = "bc250-cu-live-manager"
 BOOT = Path("/etc") / (SERVICE+".conf")
@@ -38,7 +41,8 @@ SOURCES = {
     "bc250-graphics-verify.sh": (VERIFY, "f35db8a6bc32f83f9cf6df84a5fbc30380daa43bed9d70bd925f9eef2581e7d1")}
 TIMEOUT = 180  # Obergrenze je Vulkan-Aufruf in Sekunden
 TOLERANCE = 0.03  # maximal 3 % Taktabweichung während der ALU-Last
-POLL = 0.25  # Sekunden zwischen Temperaturmessungen
+POLL = 0.25  # Sekunden zwischen Lastmessungen
+DISPLAY = 5  # Sekunden zwischen den Temperaturanzeigen im Terminal
 CONFLICTS = ["cyan-skillfish-governor-smu", "cyan-skillfish-governor", "oberon-governor"]
 
 
@@ -66,6 +70,15 @@ def run(*args, timeout=30):
 
 def active(name):
     return run("systemctl", "show", "-p", "ActiveState", "--value", name+".service") == "active"
+
+
+def tune_status(board):
+    """Lesbare Voraussetzungen getrennt vom tatsächlichen Schreib- und Lasttest melden."""
+    label=board.gpu/"in0_label"
+    sensor=board.gpu/"in0_input"
+    return dict(TT_enabled=sp.run(["systemctl","is-enabled","--quiet",TT+".service"]).returncode==0,
+                VDDGFX=label.exists() and read(label).lower()=="vddgfx" and sensor.exists()
+                and int(read(sensor))>0, TT_max_MHz=maximum(board.raw))
 
 
 def profile(raw, mhz):
@@ -101,10 +114,58 @@ def reset_clock():
     TEMP.unlink(missing_ok=True)
     if not active(TT):
         raise Stop(TT)
+    FIXED.unlink(missing_ok=True)
 
 
 def read(path):
     return path.read_text().strip()
+
+
+def sensor_channel(device,kind,label):
+    """Einen eindeutig beschrifteten Kanal auf genau diesem hwmon-Gerät auswählen."""
+    if read(device/"name")!=kind:
+        raise Stop("hwmon "+kind)
+    matches=[p for p in device.glob("temp*_label")
+             if re.fullmatch(r"temp[0-9]+_label",p.name) and read(p).casefold()==label.casefold()]
+    if len(matches)!=1:
+        raise Stop(f"hwmon {kind}/{label} ({len(matches)})")
+    path=matches[0].with_name(matches[0].name.replace("_label","_input"))
+    if not path.is_file():
+        raise Stop(f"hwmon {kind}/{label} input")
+    return path
+
+
+def temperature(path,kind,label):
+    """Bei Neuzuordnung, Fehlerflag oder ungültigem Messwert sicher abbrechen."""
+    prefix=path.name.removesuffix("_input")
+    if (read(path.parent/"name")!=kind or
+            read(path.with_name(prefix+"_label")).casefold()!=label.casefold()):
+        raise Stop(f"sensor {kind}/{label}")
+    for suffix in ("_fault","_crit_alarm"):
+        flag=path.with_name(prefix+suffix)
+        if flag.exists() and read(flag)!="0":
+            raise Stop(f"sensor {kind}/{label} {flag.name}")
+    result=int(read(path))/1000
+    if result<=0:
+        raise Stop(f"sensor {kind}/{label} {result}")
+    return result
+
+
+def channels():
+    """GPU über die BC-250-PCI-Funktion und CPU über den eindeutigen k10temp-Treiber binden."""
+    if (read(GPU/"vendor"),read(GPU/"device"))!=("0x1002","0x13fe"):
+        raise Stop("BC-250 1002:13fe")
+    cpus=[p.parent for p in Path("/sys/class/hwmon").glob("*/name") if read(p)=="k10temp"]
+    gpus=list((GPU/"hwmon").glob("hwmon*"))
+    if len(cpus)!=1 or len(gpus)!=1:
+        raise Stop(f"hwmon k10temp={len(cpus)} amdgpu={len(gpus)}")
+    return sensor_channel(cpus[0],"k10temp","Tctl"),sensor_channel(gpus[0],"amdgpu","edge")
+
+
+def show_channels(cpu,gpu,limits):
+    """Die tatsächlich gelesenen Pfade und getrennten Grenzen im Terminal zeigen."""
+    for path,driver,label,limit in [(cpu,"k10temp","Tctl",limits[0]),(gpu,"amdgpu","edge",limits[1])]:
+        print(f"{driver}/{label}  {temperature(path,driver,label):.1f} °C  STOP >= {limit} °C  {path.resolve()}")
 
 
 def parse_registers(text):
@@ -132,6 +193,8 @@ class Board:
     def __init__(self, plan, testing=True):
         self.plan = plan
         self.changed = False
+        self.fixed = None
+        self.watch = None
         self.dirty = False
         missing = [x for x in ["umr","lspci","journalctl","systemctl","bash","rpm"] +
                    (["gcc","glslangValidator"] if testing else []) if not shutil.which(x)]
@@ -158,7 +221,7 @@ class Board:
             return
         if self.boot or active(SERVICE) or UNIT.exists() or UNIT.is_symlink():
             raise Stop("Boot persistence / systemctl status "+SERVICE+" bc250-cu-autotest "+str(self.boot))
-        if OVERRIDE.exists() or TEMP.exists():
+        if OVERRIDE.exists() or TEMP.exists() or FIXED.exists():
             raise Stop("TT / ./start.sh recover")
         secure, = Path("/sys/firmware/efi/efivars").glob("SecureBoot-*")
         if secure.read_bytes()[4:] != b"\x01" or read(GPU/"iommu_group/type") != "identity":
@@ -167,13 +230,19 @@ class Board:
         if not (GPU/"pp_od_clk_voltage").exists():
             raise Stop("TT pp_od_clk_voltage")
         for mhz in plan["clocks"]:
-            profile(self.raw.decode(), mhz)
+            if mhz<=maximum(self.raw) or not plan.get("tune"):
+                profile(self.raw.decode(), mhz)
         if str(CONFIG) not in run("systemctl","show",TT,"-p","ExecStart","--value"):
             raise Stop("TT ExecStart")
-        self.cpu, = [p.parent for p in Path("/sys/class/hwmon").glob("*/name") if read(p)=="k10temp"]
-        self.gpu, = (GPU/"hwmon").glob("hwmon*")
-        if read(self.gpu/"name")!="amdgpu" or read(self.gpu/"temp1_label").lower()!="edge":
-            raise Stop("GPU Edge")
+        self.cpu_path,self.gpu_path=channels()
+        self.gpu=self.gpu_path.parent
+        self.info["sensors"]={"k10temp/Tctl":self.cpu_path.name,"amdgpu/edge":self.gpu_path.name}
+        show_channels(self.cpu_path,self.gpu_path,plan["limits"])
+        if plan.get("tune"):
+            status=tune_status(self)
+            if not all(status.values()):
+                raise Stop(str(status))
+            points(self.raw)
         if "SUDO_USER" not in os.environ:
             raise Stop("./start.sh (non-root)")
         self.user = pwd.getpwnam(os.environ["SUDO_USER"])
@@ -201,7 +270,11 @@ class Board:
         return parse_registers(self.bridge("read"))
 
     def set(self, target):
+        if self.watch:
+            self.watch.check()
         self.before = self.cursor()
+        if self.watch:
+            self.watch.check()
         self.dirty = True
         self.bridge("set",target)
 
@@ -212,12 +285,44 @@ class Board:
 
     def clock(self, mhz):
         """systemd bindet die Testdatei ausschließlich im Mount-Namespace von TT ein."""
-        self.changed = True
-        atomic(TEMP,profile(self.raw.decode(),mhz))
+        self.dynamic(profile(self.raw.decode(),mhz))
+
+    def fixed_clock(self,mhz,mv):
+        """TT gezielt anhalten. Nur die vom TT-Treiber verwendete GPU-Schnittstelle schreiben."""
+        self.guard()
+        reference=baseline(self.raw,mhz)
+        if not self.watch or not self.plan.get("tune") or not reference-DEPTH<=mv<=reference:
+            raise Stop("fixed clock")
+        self.changed=True
+        atomic(FIXED,f"{mhz} {mv}\n".encode())
+        if self.fixed is None:
+            if CONFIG.read_bytes()!=self.raw:
+                raise Stop("TT configuration changed")
+            run("systemctl","stop",TT)
+        self.fixed=(mhz,mv)
+        self.guard()
+        # Das TT-Protokoll setzt erst den Wert und bestätigt dann mit c.
+        with (GPU/"pp_od_clk_voltage").open("wb",buffering=0) as control:
+            for cmd in (f"vc 0 {mhz} {mv}".encode(),b"c"):
+                self.guard()
+                if control.write(cmd)!=len(cmd):
+                    raise Stop("pp_od_clk_voltage")
+        time.sleep(0.5)
+        self.guard()
+
+    def dynamic(self,raw):
+        """TT mit temporärem Profil starten, Originaldatei auf dem Host erhalten."""
+        if self.watch:
+            self.watch.check()
+        if CONFIG.read_bytes()!=self.raw:
+            raise Stop("TT configuration changed")
+        self.changed=True
+        atomic(TEMP,raw)
         OVERRIDE.parent.mkdir(exist_ok=True,parents=True)
         atomic(OVERRIDE,f"[Service]\nBindReadOnlyPaths={TEMP}:{CONFIG}\n".encode())
         run("systemctl","daemon-reload")
         run("systemctl","restart",TT)
+        self.fixed=None
         time.sleep(1)
         pid = run("systemctl","show",TT,"-p","MainPID","--value")
         if Path("/proc/"+pid+"/root"+str(CONFIG)).read_bytes()!=TEMP.read_bytes():
@@ -237,22 +342,36 @@ class Board:
                 if CONFIG.read_bytes()!=self.raw:
                     raise Stop("TOML")
 
+    def temperatures(self):
+        """Separater Lesepfad, damit ein Governorwechsel die Temperaturprüfung nicht unterbricht."""
+        return dict(cpu=temperature(self.cpu_path,"k10temp","Tctl"),
+                    gpu=temperature(self.gpu_path,"amdgpu","edge"))
+
+    def check_limits(self,sample):
+        cpu,gpu=sample["cpu"],sample["gpu"]
+        if min(cpu,gpu)<=0:
+            raise Stop("sensor")
+        if cpu>=self.plan["limits"][0] or gpu>=self.plan["limits"][1]:
+            raise Stop(f"THERMAL CPU={cpu} GPU={gpu}")
+
     def sample(self):
         """Fehlende optionale Sensoren bleiben null. Temperatur und Takt sind Pflicht."""
         def value(name, scale):
             p = self.gpu/name
             return int(read(p))/scale if p.exists() else None
-        cpu = int(read(self.cpu/"temp1_input"))/1000
-        gpu = value("temp1_input",1000)
-        freq = value("freq1_input",1e6)
-        if not gpu or not freq or min(cpu,gpu)<=0:
-            raise Stop("sensor")
-        if cpu>=self.plan["limits"][0] or gpu>=self.plan["limits"][1]:
-            raise Stop(f"THERMAL CPU={cpu} GPU={gpu}")
-        return dict(cpu=cpu,gpu=gpu,mhz=freq,mv=value("in0_input",1),watts=value("power1_average",1e6))
+        temps=self.temperatures()
+        self.check_limits(temps)
+        freq=value("freq1_input",1e6)
+        if not freq:
+            raise Stop("sensor MHz")
+        return dict(**temps,mhz=freq,mv=value("in0_input",1),watts=value("power1_average",1e6))
 
     def guard(self):
-        if not active(FAN) or not active(TT) or any(active(x) for x in CONFLICTS):
+        if self.watch:
+            self.watch.check()
+        expected="inactive" if self.fixed else "active"
+        state=run("systemctl","show","-p","ActiveState","--value",TT+".service")
+        if not active(FAN) or state!=expected or any(active(x) for x in CONFLICTS):
             raise Stop("fan / governor")
         self.sample()
 
@@ -272,21 +391,29 @@ class Board:
 
     def child(self, args, seconds, row, cursor, samples):
         """Last als normaler Benutzer. Gesamte Prozessgruppe bei Grenzverletzung beenden."""
+        self.guard()
         user = self.user
         env = dict(PATH="/usr/bin:/bin",HOME=user.pw_dir,EGL_PLATFORM="surfaceless",LANG="C")
         with tempfile.TemporaryFile() as output:
             process = sp.Popen(args,stdout=output,stderr=sp.STDOUT,start_new_session=True,
                                user=user.pw_uid,group=user.pw_gid,extra_groups=os.getgrouplist(user.pw_name,user.pw_gid),
                                env=env,cwd=user.pw_dir)
+            self.watch.process=process
             start = last = time.monotonic()
+            displayed=start-DISPLAY
             try:
                 while process.poll() is None:
+                    self.watch.check()
                     now = time.monotonic()
                     if now-start>seconds:
                         raise Stop("TIMEOUT "+str(args[0]))
                     sample = self.sample()
                     samples.append(sample)
                     row["last_sample"]=sample
+                    if now-displayed>=DISPLAY:
+                        print(f"CPU Tctl {sample['cpu']:.1f} °C | GPU Edge {sample['gpu']:.1f} °C | "
+                              f"{sample['mhz']:.0f} MHz | {sample['mv']} mV",flush=True)
+                        displayed=now
                     if sample["mhz"]>row["mhz"]*(1+TOLERANCE):
                         raise Stop("MHz > target")
                     if now-last>=2:
@@ -298,6 +425,8 @@ class Board:
                 if process.poll() is None:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait(timeout=5)
+                self.watch.process=None
+            self.watch.check()
             self.journal(cursor,row)
             output.seek(0)
             text=output.read().decode(errors="replace").strip()
@@ -313,6 +442,13 @@ class Board:
         samples, rates, deviations = [], [], []
         errors = 0
         while True:
+            if row["phase"]=="dynamic":
+                # Echte Lastwechsel bei laufendem Governor erzwingen und nachweisen.
+                for _ in range(12):
+                    self.watch.check()
+                    time.sleep(POLL)
+                idle=self.sample()["mhz"]
+                row.setdefault("idle_mhz",[]).append(idle)
             first = len(samples)
             block = min(duration,30)
             output = self.child(["python3","-I",str(Path("load.py").resolve()),str(block)],
@@ -321,6 +457,16 @@ class Board:
             clocks=[s["mhz"] for s in samples[first+4:]]
             if not clocks or statistics.median(clocks)<row["mhz"]*(1-TOLERANCE):
                 raise Stop("TT MHz / hwmon")
+            if self.fixed or row["phase"]=="dynamic":
+                observed=[s["mv"] for s in samples[first+4:] if abs(s["mhz"]-row["mhz"])<=row["mhz"]*TOLERANCE]
+                expected=self.fixed[1] if self.fixed else row["mv"]
+                if (not observed or not all(observed)
+                        or abs(statistics.median(observed)-expected)>READBACK):
+                    raise Stop("VDDGFX readback")
+                row["measured_mv"]=statistics.median(observed)
+                row["measured_mhz"]=statistics.median(clocks)
+                if not self.fixed and idle>=row["mhz"]*(1-TOLERANCE):
+                    raise Stop("TT idle")
             rates.append(result["rate"])
             deviations.append(result["mad"])
             errors+=result["errors"]
@@ -407,3 +553,94 @@ def uninstall():
     MARK.unlink(missing_ok=True)
     COPY.unlink(missing_ok=True)
     print("OK",UNIT)
+
+
+def validated_draft(board,data,path):
+    """Nur den reproduzierbaren, vollständig geprüften Entwurf dieses Systems freigeben."""
+    best=data.get("best")
+    curve=data.get("curve")
+    if (not data["finished"] or data["version"]!=VERSION or data["hardware"]!=board.info
+            or data.get("rollback_pending") or not data["plan"].get("tune") or not curve
+            or not best or best["phase"]!="soak" or best["status"]!="PASS"
+            or best["mask"]!=mask(board.base,best["extra"]) or curve["baseline"]!=board.info["toml"]):
+        raise Stop("TT draft / hardware")
+    chosen={int(f):v for f,v in curve["points"].items()}
+    top=max(chosen)
+    if top!=best["mhz"]:
+        raise Stop("MHz")
+    keys=[f"reserve/{f}/{v}" for f,v in chosen.items()]+[f"dynamic/{top}/{chosen[top]}"]
+    for key in keys:
+        row=data["probes"][key]
+        if row["status"]!="PASS" or row["mask"]!=best["mask"] or row["measurements"][0]["errors"]:
+            raise Stop(key)
+    draft=render(board.raw,chosen)
+    if path.with_suffix(".draft.toml").read_bytes()!=draft or hashlib.sha256(draft).hexdigest()!=curve["sha256"]:
+        raise Stop("TT draft SHA256")
+    return draft
+
+
+def previous_curve(board):
+    """Keine nachträglich manuell geänderte Konfiguration überschreiben."""
+    record=json.loads((ROOT/"previous.json").read_text())
+    old=(ROOT/("config-"+record["before"]+".toml")).read_bytes()
+    if record["after"]!=board.info["toml"] or hashlib.sha256(old).hexdigest()!=record["before"]:
+        raise Stop("TT SHA256")
+    return old
+
+
+def write_config(raw):
+    """Eigentümer, Rechte und erweiterte Attribute einschließlich SELinux-Kontext erhalten."""
+    if CONFIG.is_symlink() or not CONFIG.is_file():
+        raise Stop("TT config path")
+    meta=CONFIG.stat()
+    with tempfile.NamedTemporaryFile(dir=CONFIG.parent,delete=False) as file:
+        tmp=Path(file.name)
+        try:
+            file.write(raw)
+            file.flush()
+            os.fchown(file.fileno(),meta.st_uid,meta.st_gid)
+            shutil.copystat(CONFIG,tmp)
+            os.fsync(file.fileno())
+            file.close()
+            os.replace(tmp,CONFIG)
+            fd=os.open(CONFIG.parent,os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def replace_curve(board,draft,remember=False):
+    """Nur nach Bestätigung aufrufen. Bei Fehler Original wiederherstellen und TT neu starten."""
+    before=board.info["toml"]
+    backup=ROOT/("config-"+before+".toml")
+    if backup.read_bytes()!=board.raw or CONFIG.read_bytes()!=board.raw:
+        raise Stop("TT backup")
+    if draft==board.raw:
+        raise Stop("TT unchanged")
+    record=dict(before=before,after=hashlib.sha256(draft).hexdigest())
+    changed=False
+    try:
+        with Watch(board) as watch:
+            board.guard()
+            if remember:
+                atomic(ROOT/"previous.json",json.dumps(record).encode())
+            watch.check()
+            changed=True
+            write_config(draft)
+            run("systemctl","restart",TT)
+            time.sleep(2)
+            board.guard()
+            pid=run("systemctl","show",TT,"-p","MainPID","--value")
+            if CONFIG.read_bytes()!=draft or Path("/proc/"+pid+"/root"+str(CONFIG)).read_bytes()!=draft:
+                raise Stop("TT config")
+    except BaseException:
+        if changed:
+            write_config(board.raw)
+            run("systemctl","restart",TT)
+            if CONFIG.read_bytes()!=board.raw or not active(TT):
+                raise Stop("TT rollback")
+        raise
+    print("OK",CONFIG,record["after"])

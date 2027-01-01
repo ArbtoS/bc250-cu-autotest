@@ -2,7 +2,9 @@
 
 # Betrieb und Auswertung
 
-## Technische Bedienungsanleitung
+<a name="technische-bedienungsanleitung"></a>
+
+## Anleitung
 
 **Erster Start ohne Hardwarezugriff**
 
@@ -12,11 +14,11 @@
 ```bash
 git clone https://github.com/ArbtoS/bc250-cu-autotest.git
 cd bc250-cu-autotest
-./start.sh --lang de
+./start.sh
 ```
 
-3. Tippe `21` und drücke die Eingabetaste. Es erscheint `*** SIMULATION ***`, danach die Auswertung mit Beispieldaten. Mit `./start.sh report --dry-run --lang de` öffnest du diesen Bericht erneut. Menüpunkt 14 liest dagegen den echten Lauf.
-4. **Nach jeder Aktion landest du wieder im Terminal.** Starte `./start.sh --lang de` erneut. Mit `0` und Eingabetaste verlässt du das Menü. `--lang en` wählt Englisch. Der Originaleditor ist immer englisch.
+3. Tippe `21` und drücke die Eingabetaste. Es erscheint `*** SIMULATION ***`, danach die Auswertung mit Beispieldaten. Mit `./start.sh report --dry-run` öffnest du diesen Bericht erneut. Menüpunkt 14 liest dagegen den echten Lauf.
+4. **Nach jeder Aktion landest du wieder im Terminal.** Starte `./start.sh` erneut. Mit `0` und Eingabetaste verlässt du das Menü. Das Menü folgt der Spracheinstellung des Terminals (`LANG`). Beginnt sie mit `de`, erscheint das Menü auf Deutsch, sonst auf Englisch. Nur zum Umschalten für einen Aufruf brauchst du `--lang de` oder `--lang en`. Der Originaleditor ist immer englisch.
 
 **Vom ersten Messwert zum Testergebnis**
 
@@ -41,7 +43,7 @@ Nur bei erfolgreicher Vormerkung neu starten und erneut prüfen. Bei fehlenden P
 
 ## Alle 21 Funktionen
 
-Gib im Menü nur die Nummer ein. Im Terminal verwendest du den Befehl hinter `./start.sh`, etwa `./start.sh single 0.1.4 --lang de`. Ein WGP umfasst zwei Compute Units (CU). Die Maske legt die aktiven WGPs fest. TT ist der Cyan Skillfish TT-Governor.
+Gib im Menü nur die Nummer ein. Im Terminal verwendest du den Befehl hinter `./start.sh`, etwa `./start.sh single 0.1.4`. Ein WGP umfasst zwei Compute Units (CU). Die Maske legt die aktiven WGPs fest. TT ist der Cyan Skillfish TT-Governor.
 
 | Nr. | Menü | Befehl | Bedienung und Wirkung |
 | --- | --- | --- | --- |
@@ -80,15 +82,15 @@ Der Schnelltest nutzt 1500 MHz und 30 Sekunden Abschlusslast. Der Volltest prüf
 Gesamtlauf und Bericht ohne Hardware ausprobieren
 
 ```bash
-./start.sh all --dry-run --lang de
-./start.sh report --dry-run --lang de
+./start.sh all --dry-run
+./start.sh report --dry-run
 ```
 
 **Echte Last** — nur nach erfolgreicher Vorprüfung. Die Beispiele sind getrennte Aufrufe. Der zweite setzt eine geprüfte Maske voraus.
 
 ```bash
-./start.sh full --clocks 1500,1700,1850,2000 --cpu 85 --gpu 80 --lang de
-./start.sh long --best --minutes 60 --lang de
+./start.sh full --clocks 1500,1700,1850,2000 --cpu 85 --gpu 80
+./start.sh long --best --minutes 60
 ```
 
 `--clocks` gilt für `quick`, `single`, `full` und `all`. Gib MHz aufsteigend ohne Leerzeichen und Wiederholungen an, beginnend bei 500 bis 1500 MHz und höchstens bis 2000 MHz innerhalb des TT-Profils. `--cpu` (1–90 °C) und `--gpu` (1–85 °C) setzen ganze Gradwerte für den Abbruch. Die Beispiele senken beide Grenzen. Alle Optionen zeigt `./start.sh --help`.
@@ -142,7 +144,7 @@ Vor der Deinstallation den eigenen Dienst entfernen, gegebenenfalls `recover` ve
 
 ### Aktualisieren
 
-Beende laufende Tests. Sichere benötigte Ergebnisse und schließe eine gewünschte Fortsetzung vor dem Versionswechsel ab. Führe im Projektordner `git pull --ff-only` aus. Öffne danach `./start.sh --lang de` und prüfe die Version sowie die Punkte 2 und 1 erneut.
+Beende laufende Tests. Sichere benötigte Ergebnisse und schließe eine gewünschte Fortsetzung vor dem Versionswechsel ab. Führe im Projektordner `git pull --ff-only` aus. Öffne danach `./start.sh` und prüfe die Version sowie die Punkte 2 und 1 erneut.
 
 ## Prüfstand · 01.01.2027
 

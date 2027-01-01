@@ -12,11 +12,11 @@
 ```bash
 git clone https://github.com/ArbtoS/bc250-cu-autotest.git
 cd bc250-cu-autotest
-./start.sh --lang en
+./start.sh
 ```
 
-3. Type `21` and press Enter. Look for `*** SIMULATION ***` followed by sample results. Reopen them with `./start.sh report --dry-run --lang en`. Option 14 reads the real run.
-4. **Each action returns to the shell.** Run `./start.sh --lang en` again. Press `0` and Enter to exit. Use `--lang de` for German. The upstream editor always uses English.
+3. Type `21` and press Enter. Look for `*** SIMULATION ***` followed by sample results. Reopen them with `./start.sh report --dry-run`. Option 14 reads the real run.
+4. **Each action returns to the shell.** Run `./start.sh` again. Press `0` and Enter to exit. The menu uses the terminal language (`LANG`). Values starting with `de` select German, all others select English. Use `--lang de` or `--lang en` only to override the language for one run. The upstream editor always uses English.
 
 **From sensor readings to results**
 
@@ -41,7 +41,7 @@ Reboot only after successful staging and repeat the check. Stop if packages are 
 
 ## All 21 functions
 
-Enter only the number in the menu. In the shell, append the command to `./start.sh`, e.g. `./start.sh single 0.1.4 --lang en`. Each WGP contains two compute units (CUs). The mask selects active WGPs. TT means the Cyan Skillfish TT governor.
+Enter only the number in the menu. In the shell, append the command to `./start.sh`, e.g. `./start.sh single 0.1.4`. Each WGP contains two compute units (CUs). The mask selects active WGPs. TT means the Cyan Skillfish TT governor.
 
 | No. | Menu | Command | Input and effect |
 | --- | --- | --- | --- |
@@ -80,15 +80,15 @@ Quick uses 1500 MHz and a 30-second final load. Full runs at least 15 minutes of
 Preview the complete run and report without hardware
 
 ```bash
-./start.sh all --dry-run --lang en
-./start.sh report --dry-run --lang en
+./start.sh all --dry-run
+./start.sh report --dry-run
 ```
 
 **Real load** — only after preflight checks pass. These are separate examples. The second requires a verified mask.
 
 ```bash
-./start.sh full --clocks 1500,1700,1850,2000 --cpu 85 --gpu 80 --lang en
-./start.sh long --best --minutes 60 --lang en
+./start.sh full --clocks 1500,1700,1850,2000 --cpu 85 --gpu 80
+./start.sh long --best --minutes 60
 ```
 
 Use `--clocks` with `quick`, `single`, `full` and `all`. List increasing MHz values without spaces or duplicates, starting at 500–1500 MHz and ending at most at 2000 MHz within the TT profile. `--cpu` (1–90 °C) and `--gpu` (1–85 °C) set integer stop thresholds. The example lowers both. See `./start.sh --help` for options.
@@ -142,7 +142,7 @@ To uninstall, remove the service, use `recover` if necessary, restore 24 CUs and
 
 ### Updating
 
-Finish running tests and any planned resume before changing versions. Save results you need. Run `git pull --ff-only` in the project folder. Reopen `./start.sh --lang en`, verify the version and repeat options 2 and 1.
+Finish running tests and any planned resume before changing versions. Save results you need. Run `git pull --ff-only` in the project folder. Reopen `./start.sh`, verify the version and repeat options 2 and 1.
 
 ## Validation · 01.01.2027
 

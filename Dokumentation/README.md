@@ -4,7 +4,7 @@
 
 ## Vor dem ersten Test
 
-Vorausgesetzt sind Python ab 3.11, Bash, systemd, ein einzelner AMDGPU-Renderknoten am PCI-Gerät 1002:13fe auf Bus 01, UMR, libdrm, Mesa mit RadeonSI, EGL und Vulkan, ein aktiver TT-Dienst und bc250-fancurve. Ein laufender Lüfterdienst belegt keine tatsächliche Drehzahl. Prüfe die Kühlung vor Ort. Schließe GPU-Anwendungen. Der erste Systemcheck lädt drei per SHA-256 geprüfte Skripte und sichert die TOML unter `/var/lib/bc250-cu-autotest`. Die Register werden dabei gelesen. Das Programm ändert weder Kernel, BIOS, Secure Boot, TPM, IOMMU noch CPU-Spannung.
+Vorausgesetzt sind Python ab 3.11, Bash, systemd, ein einzelner AMDGPU-Renderknoten am PCI-Gerät 1002:13fe auf Bus 01, UMR, libdrm, Mesa mit RadeonSI, EGL und Vulkan, ein aktiver TT-Dienst und eine funktionierende Kühlung. Ein laufender Lüfterdienst belegt keine tatsächliche Drehzahl. Prüfe die Kühlung vor Ort. Schließe GPU-Anwendungen. Der erste Systemcheck lädt drei per SHA-256 geprüfte Skripte und sichert die TOML unter `/var/lib/bc250-cu-autotest`. Die Register werden dabei gelesen. Das Programm ändert weder Kernel, BIOS, Secure Boot, TPM, IOMMU noch CPU-Spannung.
 
 Wenn auf Bazzite Werkzeuge fehlen, prüfe die fehlenden Pakete und die vorgeschlagene Transaktion. Für die Systemschicht kommen folgende Pakete infrage.
 
@@ -14,6 +14,14 @@ sudo rpm-ostree install --allow-inactive umr pciutils gcc glslang vulkan-headers
 ```
 
 Nur bei erfolgreicher Vormerkung neu starten und erneut prüfen. Bei fehlenden Paketen, blockiertem UMR, abweichendem Governor oder falschen Sensordaten anhalten. Die Verfügbarkeit der Pakete im Zielimage ist offen. Keine Schutzfunktion abschalten. Der Test verlangt Secure Boot und eine Identity-Gruppe. Erkannte Startprofile des Originalmanagers oder dieses Projekts sperren Tests. Prüfe andere lokale Startskripte separat.
+
+## Lüftersteuerung und Sensorabgleich
+
+Der Test benötigt keinen speziellen Lüfterdienst. Prüfe vor dem Start, dass deine Hardware-, BIOS- oder Softwaresteuerung auch bei angehaltenem TT wirksam bleibt. Der CU-Manager schreibt keine PWM-Werte. Die unabhängigen Temperaturgrenzen gelten immer. Ist bc250-fancurve.service aktiv, überwacht der Test zusätzlich den Dienststatus. Bei Ausfall oder einem aktivierten, aber gestoppten Dienst sperrt er den Lasttest. Ein fehlender oder bewusst deaktivierter, inaktiver Dienst ist zulässig.
+
+Mit `./start.sh fan-check` vergleichst du die Temperaturpfade ohne GPU-Last, UMR oder TT. Für einen anderen Dienst kannst du dessen Unit-Namen als Argument angeben, etwa `./start.sh fan-check fancontrol.service`. Die Auswahl gilt nur für den Abgleich. Zum Lesen der Prozessinformationen kann sudo erforderlich sein. Sechs Sekunden lang prüft das Werkzeug offene Temperaturdateien des Dienstes und seiner direkten Kindprozesse. Es gibt nur bekannte Sensornamen aus erkennbaren Skripten aus. Ein identischer Dateipfad belegt einen geöffneten Kanal. Ob dessen Wert tatsächlich in die Regelung einfließt, lässt sich damit nicht feststellen. Kurze Zugriffe, andere Schnittstellen und dynamische Pfade können unentdeckt bleiben. „Offen“ ist kein Beleg für abweichende Sensoren.
+
+Neu eingerichtete Startprofile setzen den erkannten Lüfterdienst nur voraus, wenn er bei der Einrichtung aktiv war. Sie starten ihn nicht selbst. Bereits installierte Startprofile werden beim Update nicht geändert. Für ein neues Profil zuerst `remove` verwenden und nach einem neuen Volltest erneut bestätigen.
 
 ## Befehle nach Bedarf
 
@@ -64,4 +72,4 @@ Vor der Deinstallation den eigenen Dienst entfernen, gegebenenfalls `recover` ve
 
 ## Prüfstand · 01.01.2027
 
-Beta 0.2 ergänzt Temperaturüberwachung, Spannungssuche und bestätigte TT-Übernahme. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](https://github.com/ArbtoS/bc250-cu-autotest#deutsch).
+Beta 0.21 ergänzt den Sensorabgleich und macht den Lüfterdienst optional. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](https://github.com/ArbtoS/bc250-cu-autotest#deutsch).

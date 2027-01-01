@@ -4,7 +4,7 @@
 
 ## Before testing
 
-Use Python 3.11+, Bash, systemd, one AMDGPU render node on PCI device 1002:13fe on bus 01, UMR, libdrm, Mesa with RadeonSI, EGL and Vulkan, an active TT service and bc250-fancurve. A running fan service does not prove actual fan rotation. Check cooling locally and close GPU applications. The first check downloads three SHA-256 verified scripts, saves the TOML under `/var/lib/bc250-cu-autotest` and reads registers. The application leaves the kernel, BIOS, Secure Boot, TPM, IOMMU and CPU voltage alone.
+Use Python 3.11+, Bash, systemd, one AMDGPU render node on PCI device 1002:13fe on bus 01, UMR, libdrm, Mesa with RadeonSI, EGL and Vulkan, an active TT service and effective cooling. A running fan service does not prove actual fan rotation. Check cooling locally and close GPU applications. The first check downloads three SHA-256 verified scripts, saves the TOML under `/var/lib/bc250-cu-autotest` and reads registers. The application leaves the kernel, BIOS, Secure Boot, TPM, IOMMU and CPU voltage alone.
 
 On Bazzite review missing packages and the proposed transaction before layering packages. Possible host packages follow.
 
@@ -14,6 +14,14 @@ sudo rpm-ostree install --allow-inactive umr pciutils gcc glslang vulkan-headers
 ```
 
 Reboot only after successful staging and repeat the check. Stop if packages are unavailable, UMR is blocked, the governor differs or sensor data is unreliable. Package availability on the target image is unconfirmed. Keep security features enabled. The scan requires Secure Boot and an identity group. Detected boot profiles from this project or the original manager block testing. Check any other local startup scripts separately.
+
+## Fan control and sensor comparison
+
+The test requires no specific fan service. Before testing, verify that hardware, firmware or software cooling remains effective while TT is stopped. The manager does not write PWM settings. Independent temperature limits always apply. If bc250-fancurve.service is active, the scan additionally monitors its state. A failed service or an enabled but stopped service blocks testing. An absent service or a deliberately disabled inactive service is allowed.
+
+Run `./start.sh fan-check` to compare temperature paths without GPU load, UMR or TT. Supply another service name to inspect it, for example `./start.sh fan-check fancontrol.service`. This selection only affects the comparison. Reading process information may require sudo. For six seconds the tool samples open temperature files held by the service and its direct children. Only known sensor names from recognizable scripts are shown. A matching path proves that a channel was open. It cannot prove how the controller uses the value. Brief reads, other interfaces and dynamic paths may escape detection. An unverified result does not imply a mismatch.
+
+New boot profiles require the detected fan service only if it was active during installation. They do not start it. Updates leave installed boot profiles untouched. To replace one, use `remove` and confirm the new profile after a fresh full scan.
 
 ## Select commands as needed
 
@@ -64,4 +72,4 @@ To uninstall, remove the service, use `recover` if necessary, restore 24 CUs and
 
 ## Validation · 01.01.2027
 
-Beta 0.2 adds temperature monitoring, voltage search and confirmed TT installation. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](https://github.com/ArbtoS/bc250-cu-autotest#english) for sources and licence.
+Beta 0.21 adds sensor comparison and makes the fan service optional. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](https://github.com/ArbtoS/bc250-cu-autotest#english) for sources and licence.

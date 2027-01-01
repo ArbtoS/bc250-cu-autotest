@@ -12,6 +12,7 @@ DE = os.getenv("LANG","").startswith("de")
 DEMO = Path(".simulation.json")
 ACTIONS = {
     "check": ("System prüfen", "Check system"),
+    "fan-check": ("Lüftersensoren abgleichen", "Compare fan sensors"),
     "sensors": ("Temperaturkanäle anzeigen", "Show temperature channels"),
     "quick": ("Schnelltest", "Quick scan"),
     "full": ("Automatischer Volltest", "Automatic full scan"),
@@ -145,6 +146,8 @@ def main():
         if choice not in map(str,range(1,len(ACTIONS)+1)):
             return
         args.action = list(ACTIONS)[int(choice)-1]
+    if args.dry_run and args.action in ("fan-check","sensors"):
+        raise Stop("--dry-run quick | full | tune")
     if args.dry_run or args.action=="demo":
         if args.action=="report":
             print(report(json.loads(DEMO.read_text())))
@@ -169,6 +172,13 @@ def main():
         if args.clocks:
             cmd.extend(["--clocks",",".join(map(str,args.clocks))])
         os.execvp("sudo",cmd)
+    if args.action=="fan-check":
+        import cooling
+        import linux as hw
+        cpu,gpu=hw.channels()
+        hw.show_channels(cpu,gpu,plan_for(args)["limits"])
+        cooling.compare(cpu,gpu,args.wgp or cooling.CANDIDATE,DE)
+        return
     import fcntl
     import linux as hw
     for key in ("UMR","UMR_ASIC","UMR_INSTANCE","BASH_ENV","ENV"):
@@ -212,6 +222,11 @@ def main():
         plan=dict(clocks=[],limits=LIMITS)
     board=hw.Board(plan)
     print(board.info,"SPI",board.original[:4],board.sample())
+    if board.fan_unit:
+        print(tr("Überwachter Lüfterdienst","Monitored fan service"),board.fan_unit)
+    else:
+        print(tr("Kein Lüfterdienst überwacht. Kühlung vor Last selbst prüfen. Temperaturgrenzen bleiben aktiv.",
+                 "No fan service monitored. Verify cooling before load. Temperature limits remain active."))
     print(tr("Zusätzliche WGPs", "Additional WGPs"),hidden(board.base))
 
     if action=="check":

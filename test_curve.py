@@ -208,6 +208,7 @@ class CurveTests(unittest.TestCase):
     def test_controller_conflict(self):
         board=linux.Board.__new__(linux.Board)
         board.fixed=(1500,800)
+        board.fan_unit=None
         board.watch=Watch(self.hw)
         with patch("linux.run",return_value="active"),patch("linux.active",return_value=True):
             with self.assertRaisesRegex(Stop,"governor"):

@@ -21,11 +21,11 @@ from pathlib import Path
 from core import atomic, Stop, VERSION, mask
 from curve import DEPTH, READBACK, baseline, points, render
 from safety import Watch
+from cooling import optional_service, boot_dependencies
 
 ROOT = Path("/var/lib/bc250-cu-autotest")
 GPU = Path("/sys/bus/pci/devices/0000:01:00.0")
 TT = "cyan-skillfish-governor-tt"
-FAN = "bc250-fancurve"
 CONFIG = Path("/etc") / TT / "config.toml"
 OVERRIDE = Path("/run/systemd/system") / (TT+".service.d") / "91-cu-autotest.conf"
 FIXED = Path("/run/bc250-cu-autotest.fixed")
@@ -211,6 +211,7 @@ class Board:
         os.environ["UMR_INSTANCE"] = self.instance
         self.manager = source(MANAGER)
         self.base, self.original = self.snapshot()
+        self.fan_unit=None
         self.boot = [str(p) for p in (BOOT,Path("/etc/systemd/system/"+SERVICE+".service"),
                      Path("/etc/udev/rules.d/99-bc250-cu-live-manager.rules")) if p.exists() or p.is_symlink()]
         self.info = dict(base=self.base, pci="1002:13fe", kernel=platform.release(),
@@ -234,6 +235,8 @@ class Board:
                 profile(self.raw.decode(), mhz)
         if str(CONFIG) not in run("systemctl","show",TT,"-p","ExecStart","--value"):
             raise Stop("TT ExecStart")
+        self.fan_unit=optional_service()
+        self.info["fan_service_monitored"]=bool(self.fan_unit)
         self.cpu_path,self.gpu_path=channels()
         self.gpu=self.gpu_path.parent
         self.info["sensors"]={"k10temp/Tctl":self.cpu_path.name,"amdgpu/edge":self.gpu_path.name}
@@ -371,7 +374,9 @@ class Board:
             self.watch.check()
         expected="inactive" if self.fixed else "active"
         state=run("systemctl","show","-p","ActiveState","--value",TT+".service")
-        if not active(FAN) or state!=expected or any(active(x) for x in CONFLICTS):
+        if self.fan_unit and not active(self.fan_unit.removesuffix(".service")):
+            raise Stop("fan / "+self.fan_unit)
+        if state!=expected or any(active(x) for x in CONFLICTS):
             raise Stop("fan / governor")
         self.sample()
 
@@ -511,14 +516,15 @@ def install(board,target):
     """Nur die bestätigte Maske speichern. Keine Testfortsetzung beim Systemstart."""
     if UNIT.exists() or UNIT.is_symlink() or MARK.exists():
         raise Stop(str(UNIT))
+    board.guard()
     atomic(COPY,Path("bridge.sh").read_bytes())
     # Die Sperre muss vor dem ersten Schreibzugriff den Datenträger erreicht haben.
     content=f"""# BC250-CU-AUTOTEST
 [Unit]
 Description=BC250 verified routing
-After={TT}.service {FAN}.service
-Requires={TT}.service {FAN}.service
-ConditionPathExists=!{MARK}
+After={TT}.service
+Requires={TT}.service
+{boot_dependencies(board.fan_unit)}ConditionPathExists=!{MARK}
 ConditionKernelVersion={platform.release()}
 [Service]
 Type=exec

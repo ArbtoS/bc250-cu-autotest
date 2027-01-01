@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -170,6 +171,67 @@ def scan(path, hw, plan):
             atomic(path.with_suffix(".txt"),output.encode())
 
 
+def menu_command(args, action):
+    """Erstellt je Auswahl einen neuen Aufruf, damit Dauer und Ziel nicht übernommen werden."""
+    cmd = [sys.executable, "-B", "-E", "-s", str(Path(__file__).resolve()), action, *sys.argv[1:]]
+    if action == "long" and not args.best:
+        target = input(tr("1  24 CU   2  Geprüfte Maske [1] > ",
+                          "1  24 CU   2  Verified mask [1] > ")) or "1"
+        if target not in ("1", "2"):
+            raise Stop("1 / 2")
+        if target == "2":
+            cmd.append("--best")
+    if action in ("long", "all", "undervolt") and args.minutes is None:
+        prompt = tr("Dauer der Abschlusslast in Minuten", "Final load in minutes")
+        minutes = input(f"{prompt} [{runs.DEFAULT_MINUTES}] > ") or str(runs.DEFAULT_MINUTES)
+        if not minutes.isdecimal():
+            raise Stop(tr("Ganze Minuten eingeben.", "Enter whole minutes."))
+        cmd.extend(["--minutes", minutes])
+    return cmd
+
+
+def run_selection(cmd):
+    """Wartet auch bei Strg+C auf die Rückstellung durch den Vordergrundprozess."""
+    # Das Terminal sendet SIGINT an beide Prozesse. Nur die Aktion soll abbrechen.
+    # Ein eigener Handler wird beim exec zurückgesetzt, SIG_IGN würde vererbt.
+    previous = signal.signal(signal.SIGINT, lambda *_: None)
+    try:
+        with subprocess.Popen(cmd) as child:
+            try:
+                return child.wait()
+            except KeyboardInterrupt:
+                # SIGTERM oder SIGHUP nur an das Menü auch an die Aktion weitergeben.
+                child.terminate()
+                raise
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def menu(args):
+    """Bleibt bis 0 oder Eingabeende aktiv. Nur die gewählte Aktion darf sudo anfordern."""
+    actions = dict(enumerate(ACTIONS, 1))
+    while True:
+        print("\nBC-250 CU Autotest", VERSION)
+        for i, action in actions.items():
+            print(f"{i:2}  {tr(*ACTIONS[action])}")
+        try:
+            choice = input(tr("0  Beenden > ", "0  Exit > ")).strip()
+            if choice == "0":
+                return
+            if choice not in {str(i) for i in actions}:
+                print(tr("Ungültige Auswahl.", "Invalid selection."))
+                continue
+            # sudo ersetzt den Aktionsprozess. Das Menü behält seine eigenen Rechte.
+            status = run_selection(menu_command(args, actions[int(choice)]))
+            if status:
+                print(tr("Aktion abgebrochen oder fehlgeschlagen.",
+                         "Action cancelled or failed."), status, file=sys.stderr)
+        except EOFError:
+            return
+        except (Stop, OSError) as error:
+            print("STOP", error, file=sys.stderr)
+
+
 def main():
     global DE
     parser=argparse.ArgumentParser()
@@ -190,20 +252,7 @@ def main():
     if args.action=="tune":
         args.action="all"
     if not args.action and not args.dry_run:
-        print("BC-250 CU Autotest",VERSION)
-        for i,pair in enumerate(ACTIONS.values(),1):
-            print(f"{i:2}  {tr(*pair)}")
-        choice = input("0  Exit > ")
-        if choice not in map(str,range(1,len(ACTIONS)+1)):
-            return
-        args.action = list(ACTIONS)[int(choice)-1]
-        if args.action=="long" and not args.best:
-            target=input(tr("1  24 CU   2  Geprüfte Maske [1] > ","1  24 CU   2  Verified mask [1] > ")) or "1"
-            if target not in ("1","2"):
-                raise Stop("1 / 2")
-            args.best=target=="2"
-        if args.action in ("long","all","undervolt") and args.minutes is None:
-            args.minutes=int(input(tr("Dauer der Abschlusslast in Minuten [15] > ","Final load in minutes [15] > ")) or runs.DEFAULT_MINUTES)
+        return menu(args)
     if args.action=="resume" and (args.minutes is not None or args.best or args.clocks):
         raise Stop(tr("Fortsetzung verwendet den gespeicherten Testplan.","Resume uses the saved test plan."))
     if args.dry_run and args.action in ("sensors","check"):
@@ -268,7 +317,6 @@ def main():
     if action=="editor":
         board=hw.Board(None,False)
         atomic(hw.ROOT/"editor.json",json.dumps(board.original).encode())
-        import subprocess
         subprocess.run(["bash",board.manager,"table"],check=True)
         return
     if action=="stock":

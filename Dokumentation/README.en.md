@@ -4,7 +4,7 @@
 
 ## User guide
 
-Run `./start.sh` in the project folder. Enter a menu number and press Enter. Start the menu again after each action. Choose **0** to exit.
+Run `./start.sh` in the project folder. Enter a menu number and press Enter. The menu returns automatically after each action. Choose **0** to exit.
 
 <details>
 <summary>First run · Download the project</summary>
@@ -51,7 +51,7 @@ The [planner](../core.py) ranks by CU count, then clock. The [Linux adapter](../
 
 ## After an interruption
 
-Press `Ctrl+C` and wait for restoration. Reboot after a freeze or unverified rollback. Reopen the menu with `./start.sh`.
+Press `Ctrl+C` and wait for restoration. Reboot after a freeze or unverified rollback. After a reboot, reopen the menu with `./start.sh`.
 
 **9** shows the last attempt. Check results with **14** and sensors with **2**. Resolve the cause before resuming with **12**. `ARCHIVE` sets the pending run aside for a new scan.
 
@@ -167,7 +167,7 @@ Finish running tests and any planned resume before changing versions. Save resul
 
 ## Validation · 01.01.2027
 
-Beta 0.3 adds standalone modes, a complete run and interruption reporting. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
+Beta 0.31 returns to the menu after each action. Direct commands still run once. Beta 0.3 reports remain readable. Resuming or applying results requires the same program version as the test. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
 
 </details>
 

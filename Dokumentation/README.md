@@ -6,7 +6,7 @@
 
 ## Anleitung
 
-Starte im Projektordner `./start.sh`. Gib die Menünummer ein und drücke die Eingabetaste. Nach jeder Aktion startest du das Menü erneut. Mit **0** beendest du es.
+Starte im Projektordner `./start.sh`. Gib die Menünummer ein und drücke die Eingabetaste. Nach jeder Aktion erscheint das Menü automatisch wieder. Mit **0** beendest du es.
 
 <details>
 <summary>Erster Start · Projekt herunterladen</summary>
@@ -53,7 +53,7 @@ Die [Testplanung](../core.py) bevorzugt die höhere CU-Anzahl und bei Gleichstan
 
 ## Nach einer Unterbrechung
 
-Drücke `Strg+C` und warte die Rückstellung ab. Bei Stillstand oder ungeprüfter Rückstellung neu starten. Öffne das Menü wieder mit `./start.sh`.
+Drücke `Strg+C` und warte die Rückstellung ab. Bei Stillstand oder ungeprüfter Rückstellung neu starten. Öffne das Menü nach einem Neustart mit `./start.sh`.
 
 **9** zeigt den letzten Versuch. Prüfe den Bericht mit **14** und die Sensoren mit **2**. Erst nach Klärung der Ursache mit **12** fortsetzen. `ARCHIVE` legt den offenen Lauf für einen Neustart des Tests ab.
 
@@ -169,7 +169,7 @@ Beende laufende Tests. Sichere benötigte Ergebnisse und schließe eine gewünsc
 
 ## Prüfstand · 01.01.2027
 
-Beta 0.3 ergänzt getrennte Testmodi, Gesamtlauf und Abbruchprotokoll. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
+Beta 0.31 kehrt nach jeder Aktion ins Menü zurück. Direktbefehle enden weiterhin nach einer Aktion. Berichte aus Beta 0.3 bleiben lesbar. Fortsetzen und Übernehmen erfordern dieselbe Programmversion wie der Test. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
 
 </details>
 

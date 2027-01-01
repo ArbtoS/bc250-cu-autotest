@@ -1,12 +1,12 @@
 [English](https://github.com/ArbtoS/bc250-cu-autotest#english) · [Deutsch](https://github.com/ArbtoS/bc250-cu-autotest#deutsch)
 
-# BC-250 CU Autotest · Beta 0.3
+# BC-250 CU Autotest · Beta 0.31
 
 [**Anleitung**](https://github.com/ArbtoS/bc250-cu-autotest#anleitung) · [Alle 21 Menüpunkte](https://github.com/ArbtoS/bc250-cu-autotest#alle-21-funktionen)
 
 Das Werkzeug sucht eine WGP-Belegung für einen einzelnen BC-250 mit Bazzite und TT-Governor. Die Softwaretests verwenden simulierte Register. Die Hardwareprüfung steht aus. **Eine Live-Änderung kann den Rechner vollständig blockieren.** Sichere offene Arbeiten und halte einen Rückweg bereit.
 
-Starte im Projektordner `./start.sh`. Gib die Menünummer ein und drücke die Eingabetaste. Nach jeder Aktion startest du das Menü erneut. Mit **0** beendest du es.
+Starte im Projektordner `./start.sh`. Gib die Menünummer ein und drücke die Eingabetaste. Nach jeder Aktion erscheint das Menü automatisch wieder. Mit **0** beendest du es.
 
 <details>
 <summary>Erster Start · Projekt herunterladen</summary>

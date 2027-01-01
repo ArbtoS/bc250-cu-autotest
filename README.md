@@ -2,7 +2,7 @@
 
 [English](#english) · [Deutsch](#deutsch)
 
-## BC-250 CU Autotest · Beta 0.3
+## BC-250 CU Autotest · Beta 0.31
 
 [**User guide**](#user-guide) · [All 21 menu options](#all-21-functions)
 
@@ -27,7 +27,7 @@ cd bc250-cu-autotest
 
 ## User guide
 
-Run `./start.sh` in the project folder. Enter a menu number and press Enter. Start the menu again after each action. Choose **0** to exit.
+Run `./start.sh` in the project folder. Enter a menu number and press Enter. The menu returns automatically after each action. Choose **0** to exit.
 
 **Try it without hardware** · Choose **21**. Look for `*** SIMULATION ***` above the sample results.
 
@@ -61,7 +61,7 @@ The [planner](core.py) ranks by CU count, then clock. The [Linux adapter](linux.
 
 ## After an interruption
 
-Press `Ctrl+C` and wait for restoration. Reboot after a freeze or unverified rollback. Reopen the menu with `./start.sh`.
+Press `Ctrl+C` and wait for restoration. Reboot after a freeze or unverified rollback. After a reboot, reopen the menu with `./start.sh`.
 
 **9** shows the last attempt. Check results with **14** and sensors with **2**. Resolve the cause before resuming with **12**. `ARCHIVE` sets the pending run aside for a new scan.
 
@@ -177,7 +177,7 @@ Finish running tests and any planned resume before changing versions. Save resul
 
 ## Validation · 01.01.2027
 
-Beta 0.3 adds standalone modes, a complete run and interruption reporting. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
+Beta 0.31 returns to the menu after each action. Direct commands still run once. Beta 0.3 reports remain readable. Resuming or applying results requires the same program version as the test. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
 
 </details>
 
@@ -222,7 +222,7 @@ Thanks to [WinnieLV / BC-250 CU Live Manager](https://github.com/WinnieLV/bc250-
 
 [English](#english) · [Deutsch](#deutsch)
 
-## BC-250 CU Autotest · Beta 0.3
+## BC-250 CU Autotest · Beta 0.31
 
 [**Anleitung**](#anleitung) · [Alle 21 Menüpunkte](#alle-21-funktionen)
 
@@ -249,7 +249,7 @@ cd bc250-cu-autotest
 
 ## Anleitung
 
-Starte im Projektordner `./start.sh`. Gib die Menünummer ein und drücke die Eingabetaste. Nach jeder Aktion startest du das Menü erneut. Mit **0** beendest du es.
+Starte im Projektordner `./start.sh`. Gib die Menünummer ein und drücke die Eingabetaste. Nach jeder Aktion erscheint das Menü automatisch wieder. Mit **0** beendest du es.
 
 **Ohne Hardware ausprobieren** · Wähle **21**. Die Anzeige `*** SIMULATION ***` kennzeichnet Beispieldaten.
 
@@ -283,7 +283,7 @@ Die [Testplanung](core.py) bevorzugt die höhere CU-Anzahl und bei Gleichstand d
 
 ## Nach einer Unterbrechung
 
-Drücke `Strg+C` und warte die Rückstellung ab. Bei Stillstand oder ungeprüfter Rückstellung neu starten. Öffne das Menü wieder mit `./start.sh`.
+Drücke `Strg+C` und warte die Rückstellung ab. Bei Stillstand oder ungeprüfter Rückstellung neu starten. Öffne das Menü nach einem Neustart mit `./start.sh`.
 
 **9** zeigt den letzten Versuch. Prüfe den Bericht mit **14** und die Sensoren mit **2**. Erst nach Klärung der Ursache mit **12** fortsetzen. `ARCHIVE` legt den offenen Lauf für einen Neustart des Tests ab.
 
@@ -399,7 +399,7 @@ Beende laufende Tests. Sichere benötigte Ergebnisse und schließe eine gewünsc
 
 ## Prüfstand · 01.01.2027
 
-Beta 0.3 ergänzt getrennte Testmodi, Gesamtlauf und Abbruchprotokoll. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
+Beta 0.31 kehrt nach jeder Aktion ins Menü zurück. Direktbefehle enden weiterhin nach einer Aktion. Berichte aus Beta 0.3 bleiben lesbar. Fortsetzen und Übernehmen erfordern dieselbe Programmversion wie der Test. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
 
 </details>
 

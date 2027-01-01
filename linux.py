@@ -1,0 +1,409 @@
+"""BC-250 unter Bazzite. Der Originalmanager bleibt die einzige Register-Schnittstelle."""
+import hashlib
+import json
+import os
+import platform
+import sys
+if sys.platform=="linux":
+    import pwd
+import re
+import shutil
+import signal
+import statistics
+import subprocess as sp
+import tempfile
+import time
+import tomllib
+import urllib.request
+from functools import reduce
+from operator import or_
+from pathlib import Path
+from core import atomic, Stop
+
+ROOT = Path("/var/lib/bc250-cu-autotest")
+GPU = Path("/sys/bus/pci/devices/0000:01:00.0")
+TT = "cyan-skillfish-governor-tt"
+FAN = "bc250-fancurve"
+CONFIG = Path("/etc") / TT / "config.toml"
+OVERRIDE = Path("/run/systemd/system") / (TT+".service.d") / "91-cu-autotest.conf"
+TEMP = Path("/run/bc250-cu-autotest.toml")
+SERVICE = "bc250-cu-live-manager"
+BOOT = Path("/etc") / (SERVICE+".conf")
+MANAGER = "bc250-cu-live-manager.sh"
+UP = "WinnieLV/bc250-cu-live-manager/a929085d791f126ce76a60eb609610820fb08066/"
+VERIFY = "mikael2df-ux/bc250-cu-bisect/e2b23b5539fa2f2910f13ebaf0a2fbef696bb9a3/scripts/"
+SOURCES = {
+    MANAGER: (UP, "304d0b51838ec4ffc80c56894c4867a04523bf1ba27e51f662cbfc79616e442d"),
+    "bc250-compute-verify.sh": (VERIFY, "cd225fa63942dc01c416a31e1027506d442537c6fe251b8e68d38feaf126e0a2"),
+    "bc250-graphics-verify.sh": (VERIFY, "f35db8a6bc32f83f9cf6df84a5fbc30380daa43bed9d70bd925f9eef2581e7d1")}
+TIMEOUT = 180  # Obergrenze je Vulkan-Aufruf in Sekunden
+TOLERANCE = 0.03  # maximal 3 % Taktabweichung während der ALU-Last
+POLL = 0.25  # Sekunden zwischen Temperaturmessungen
+CONFLICTS = ["cyan-skillfish-governor-smu", "cyan-skillfish-governor", "oberon-governor"]
+
+
+def source(name):
+    """Nur festgelegte Revisionen mit geprüftem SHA-256 verwenden."""
+    repo, expected = SOURCES[name]
+    path = ROOT/name
+    if not path.exists():
+        with urllib.request.urlopen("https://raw.githubusercontent.com/"+repo+name, timeout=30) as f:
+            data = f.read(500000)
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise Stop("SHA256 "+name)
+        atomic(path, data)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise Stop("SHA256 "+name)
+    return path
+
+
+def run(*args, timeout=30):
+    proc = sp.run(args, text=True, capture_output=True, timeout=timeout)
+    if proc.returncode:
+        raise Stop(" ".join(map(str,args))+" "+(proc.stderr or proc.stdout)[-500:])
+    return proc.stdout.strip()
+
+
+def active(name):
+    return run("systemctl", "show", "-p", "ActiveState", "--value", name+".service") == "active"
+
+
+def profile(raw, mhz):
+    """TT nutzt die Spannung des nächsthöheren Stützpunkts. Alle kleineren Punkte erhalten."""
+    data = tomllib.loads(raw)
+    points = sorted(data["safe-points"], key=lambda p:p["frequency"])
+    if not points[0]["frequency"] < mhz <= points[-1]["frequency"]:
+        raise Stop("TT MHz")
+    parts = re.split(r"(?m)^\s*\[\[safe-points\]\]\s*$", raw)
+    if len(parts) != len(points)+1:
+        raise Stop("TT TOML")
+    output = parts[0]
+    for point in points:
+        f, v = point["frequency"], point["voltage"]
+        if type(f) != int or type(v) != int or set(point) != {"frequency","voltage"}:
+            raise Stop("TT safe-points")
+        output += f"\n[[safe-points]]\nfrequency = {min(f,mhz)}\nvoltage = {v}\n"
+        if f >= mhz:
+            break
+    parsed = tomllib.loads(output)
+    for item in (data, parsed):
+        item.pop("safe-points")
+    if data != parsed or "frequency-range" in data:
+        raise Stop("TT schema")
+    return output.encode()
+
+
+def reset_clock():
+    """Nur das eigene flüchtige Drop-in entfernen. Originaldatei bleibt unverändert."""
+    OVERRIDE.unlink(missing_ok=True)
+    run("systemctl", "daemon-reload")
+    run("systemctl", "restart", TT)
+    TEMP.unlink(missing_ok=True)
+    if not active(TT):
+        raise Stop(TT)
+
+
+def read(path):
+    return path.read_text().strip()
+
+
+def parse_registers(text):
+    lines = [line for line in text.splitlines() if line.strip()]
+    base = [int(x,16) for x in lines[0].split(",")]
+    raw = [int(x,16) for x in lines[1:]]
+    if (len(base)!=4 or any(not 0<x<=31 for x in base) or sum(x.bit_count() for x in base)!=12
+            or len(raw)!=9 or any(not 0<=x<=0xffffffff for x in raw)
+            or any(x>31 for x in raw[:4])):
+        raise Stop("24 CU / SPI / CC / RLC")
+    return base, raw
+
+
+def verify(text):
+    """Nur vollständige Zusammenfassungen beider Vulkan-Prüfer akzeptieren."""
+    if "TIMEOUT" in text:
+        raise Stop("TIMEOUT Vulkan")
+    summary = re.findall(r"^summary (?:elements|pixels)=\d+ .*? errors=(\d+) int_errors=\d+ fp_errors=\d+$", text, re.M)
+    if len(summary)!=1 or "device=" not in text:
+        raise Stop("Vulkan "+text[-400:])
+    return int(summary[0])
+
+
+class Board:
+    def __init__(self, plan, testing=True):
+        self.plan = plan
+        self.changed = False
+        self.dirty = False
+        missing = [x for x in ["umr","lspci","journalctl","systemctl","bash","rpm"] +
+                   (["gcc","glslangValidator"] if testing else []) if not shutil.which(x)]
+        if testing and not Path("/usr/include/vulkan/vulkan.h").exists():
+            missing.append("vulkan-headers")
+        if missing:
+            raise Stop("rpm-ostree / README: "+", ".join(missing))
+        if (read(GPU/"vendor"), read(GPU/"device"), (GPU/"driver").resolve().name) != ("0x1002","0x13fe","amdgpu"):
+            raise Stop("BC-250 1002:13fe")
+        if len(list(Path("/dev/dri").glob("renderD*")))!=1 or not list((GPU/"drm").glob("renderD*")):
+            raise Stop("DRM render node")
+        card, = [p for p in (GPU/"drm").glob("card*") if re.fullmatch("card[0-9]+",p.name)]
+        self.instance = card.name[4:]
+        os.environ["UMR_INSTANCE"] = self.instance
+        self.manager = source(MANAGER)
+        self.base, self.original = self.snapshot()
+        self.boot = [str(p) for p in (BOOT,Path("/etc/systemd/system/"+SERVICE+".service"),
+                     Path("/etc/udev/rules.d/99-bc250-cu-live-manager.rules")) if p.exists() or p.is_symlink()]
+        self.info = dict(base=self.base, pci="1002:13fe", kernel=platform.release(),
+                         bios=read(Path("/sys/class/dmi/id/bios_version")),
+                         system=platform.freedesktop_os_release()["PRETTY_NAME"], python=platform.python_version(),
+                         manager=UP, probes=VERIFY)
+        if not testing:
+            return
+        if self.boot or active(SERVICE) or UNIT.exists() or UNIT.is_symlink():
+            raise Stop("Boot persistence / systemctl status "+SERVICE+" bc250-cu-autotest "+str(self.boot))
+        if OVERRIDE.exists() or TEMP.exists():
+            raise Stop("TT / ./start.sh recover")
+        secure, = Path("/sys/firmware/efi/efivars").glob("SecureBoot-*")
+        if secure.read_bytes()[4:] != b"\x01" or read(GPU/"iommu_group/type") != "identity":
+            raise Stop("Secure Boot / IOMMU identity")
+        self.raw = CONFIG.read_bytes()
+        if not (GPU/"pp_od_clk_voltage").exists():
+            raise Stop("TT pp_od_clk_voltage")
+        for mhz in plan["clocks"]:
+            profile(self.raw.decode(), mhz)
+        if str(CONFIG) not in run("systemctl","show",TT,"-p","ExecStart","--value"):
+            raise Stop("TT ExecStart")
+        self.cpu, = [p.parent for p in Path("/sys/class/hwmon").glob("*/name") if read(p)=="k10temp"]
+        self.gpu, = (GPU/"hwmon").glob("hwmon*")
+        if read(self.gpu/"name")!="amdgpu" or read(self.gpu/"temp1_label").lower()!="edge":
+            raise Stop("GPU Edge")
+        if "SUDO_USER" not in os.environ:
+            raise Stop("./start.sh (non-root)")
+        self.user = pwd.getpwnam(os.environ["SUDO_USER"])
+        if not self.user.pw_uid:
+            raise Stop("sudo")
+        self.info.update(secure_boot=True, iommu="identity", toml=hashlib.sha256(self.raw).hexdigest(),
+                         packages=run("rpm","-q","mesa-vulkan-drivers","libdrm","vulkan-loader"),
+                         umr=hashlib.sha256(Path(shutil.which("umr")).read_bytes()).hexdigest(),
+                         governor=run("systemctl","show",TT,"-p","FragmentPath","--value"))
+        self.guard()
+        run("gcc","-x","c","/dev/null","-shared","-lvulkan","-o","/dev/null")
+        for name in SOURCES:
+            source(name)
+        self.cursor()
+        backup = ROOT/("config-"+self.info["toml"]+".toml")
+        if not backup.exists():
+            atomic(backup,self.raw)
+        if backup.read_bytes()!=self.raw:
+            raise Stop("TOML backup")
+
+    def bridge(self, action, values=()):
+        return run("bash","bridge.sh",self.manager,action,*map(hex,values))
+
+    def snapshot(self):
+        return parse_registers(self.bridge("read"))
+
+    def set(self, target):
+        self.before = self.cursor()
+        self.dirty = True
+        self.bridge("set",target)
+
+    def check(self, target):
+        base, raw = self.snapshot()
+        if base!=self.base or raw[:4]!=target or raw[-1]&31 != reduce(or_,target):
+            raise Stop("SPI / RLC readback")
+
+    def clock(self, mhz):
+        """systemd bindet die Testdatei ausschließlich im Mount-Namespace von TT ein."""
+        self.changed = True
+        atomic(TEMP,profile(self.raw.decode(),mhz))
+        OVERRIDE.parent.mkdir(exist_ok=True,parents=True)
+        atomic(OVERRIDE,f"[Service]\nBindReadOnlyPaths={TEMP}:{CONFIG}\n".encode())
+        run("systemctl","daemon-reload")
+        run("systemctl","restart",TT)
+        time.sleep(1)
+        pid = run("systemctl","show",TT,"-p","MainPID","--value")
+        if Path("/proc/"+pid+"/root"+str(CONFIG)).read_bytes()!=TEMP.read_bytes():
+            raise Stop("TT bind")
+        self.guard()
+
+    def restore(self):
+        try:
+            if not self.dirty:
+                return
+            self.bridge("restore", self.original)
+            if self.snapshot()[1]!=self.original:
+                raise Stop("rollback readback")
+        finally:
+            if self.changed:
+                reset_clock()
+                if CONFIG.read_bytes()!=self.raw:
+                    raise Stop("TOML")
+
+    def sample(self):
+        """Fehlende optionale Sensoren bleiben null. Temperatur und Takt sind Pflicht."""
+        def value(name, scale):
+            p = self.gpu/name
+            return int(read(p))/scale if p.exists() else None
+        cpu = int(read(self.cpu/"temp1_input"))/1000
+        gpu = value("temp1_input",1000)
+        freq = value("freq1_input",1e6)
+        if not gpu or not freq or min(cpu,gpu)<=0:
+            raise Stop("sensor")
+        if cpu>=self.plan["limits"][0] or gpu>=self.plan["limits"][1]:
+            raise Stop(f"THERMAL CPU={cpu} GPU={gpu}")
+        return dict(cpu=cpu,gpu=gpu,mhz=freq,mv=value("in0_input",1),watts=value("power1_average",1e6))
+
+    def guard(self):
+        if not active(FAN) or not active(TT) or any(active(x) for x in CONFLICTS):
+            raise Stop("fan / governor")
+        self.sample()
+
+    def cursor(self):
+        text = run("journalctl","-k","-b","-n","1","--show-cursor","--no-pager")
+        if "-- cursor: " not in text:
+            raise Stop("journalctl")
+        return text.split("-- cursor: ")[-1]
+
+    def journal(self, cursor, row):
+        text = run("journalctl","-k","-b","--after-cursor="+cursor,"--no-pager","-o","cat")
+        bad = [x for x in text.splitlines() if re.search(
+            r"(amdgpu|drm|ring |GPU|AMD-Vi).*(reset|timed? ?out|fault|hang|error|failed|ras:|lockup)",x,re.I)]
+        if bad:
+            row["kernel"] = bad
+            raise Stop("CRASH" if any("reset" in x.lower() for x in bad) else "SUSPECT kernel")
+
+    def child(self, args, seconds, row, cursor, samples):
+        """Last als normaler Benutzer. Gesamte Prozessgruppe bei Grenzverletzung beenden."""
+        user = self.user
+        env = dict(PATH="/usr/bin:/bin",HOME=user.pw_dir,EGL_PLATFORM="surfaceless",LANG="C")
+        with tempfile.TemporaryFile() as output:
+            process = sp.Popen(args,stdout=output,stderr=sp.STDOUT,start_new_session=True,
+                               user=user.pw_uid,group=user.pw_gid,extra_groups=os.getgrouplist(user.pw_name,user.pw_gid),
+                               env=env,cwd=user.pw_dir)
+            start = last = time.monotonic()
+            try:
+                while process.poll() is None:
+                    now = time.monotonic()
+                    if now-start>seconds:
+                        raise Stop("TIMEOUT "+str(args[0]))
+                    sample = self.sample()
+                    samples.append(sample)
+                    row["last_sample"]=sample
+                    if sample["mhz"]>row["mhz"]*(1+TOLERANCE):
+                        raise Stop("MHz > target")
+                    if now-last>=2:
+                        self.guard()
+                        self.journal(cursor,row)
+                        last=now
+                    time.sleep(POLL)
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=5)
+            self.journal(cursor,row)
+            output.seek(0)
+            text=output.read().decode(errors="replace").strip()
+            if process.returncode not in (0,2) and "TIMEOUT" not in text:
+                raise Stop("process "+str(process.returncode)+" "+text[-400:])
+            return text
+
+    def test(self,row,duration):
+        """ALU-Last, CPU-Golden-Vergleich und Grafikpipeline mit laufender Überwachung."""
+        cursor = self.before
+        self.journal(cursor,row)
+        start = time.monotonic()
+        samples, rates, deviations = [], [], []
+        errors = 0
+        while True:
+            first = len(samples)
+            block = min(duration,30)
+            output = self.child(["python3","-I",str(Path("load.py").resolve()),str(block)],
+                                block+20,row,cursor,samples)
+            result=json.loads(output.splitlines()[-1])
+            clocks=[s["mhz"] for s in samples[first+4:]]
+            if not clocks or statistics.median(clocks)<row["mhz"]*(1-TOLERANCE):
+                raise Stop("TT MHz / hwmon")
+            rates.append(result["rate"])
+            deviations.append(result["mad"])
+            errors+=result["errors"]
+            for name in list(SOURCES)[1:]:
+                # Der Cache bleibt root-exklusiv. Nur geprüfte Skriptbytes an Bash übergeben.
+                args=["bash","-c",source(name).read_text(),"verify"]
+                if "compute" in name:
+                    args+=["--elements","4194304","--passes","3"]
+                text=self.child(args,TIMEOUT,row,cursor,samples)
+                row.setdefault("vulkan",[]).append([x for x in text.splitlines() if x.startswith(("device=","summary "))])
+                errors+=verify(text)
+            if errors or time.monotonic()-start>=duration:
+                break
+        peaks={k:max((s[k] for s in samples if s[k] is not None),default=None) for k in samples[0]}
+        return dict(rate=statistics.median(rates),mad=max(deviations),errors=errors,
+                    peak=peaks,renderer=result["renderer"],blocks=len(rates))
+
+
+# Separater Boot-Dienst. Ein Startabbruch hinterlässt die dauerhafte Sperrdatei.
+UNIT = Path("/etc/systemd/system/bc250-cu-autotest.service")
+MARK = ROOT/"boot-pending"
+COPY = ROOT/"bridge.sh"
+
+
+def maximum(raw):
+    return max(p["frequency"] for p in tomllib.loads(raw.decode())["safe-points"])
+
+
+def apply(board,target):
+    """Manueller Live-Wechsel mit gesichertem Rückfallstand."""
+    atomic(ROOT/"live.json",json.dumps(dict(before=board.original,target=target)).encode())
+    try:
+        board.set(target)
+        board.check(target)
+    except BaseException:
+        board.restore()
+        raise
+    print("OK SPI",target)
+
+
+def install(board,target):
+    """Nur die bestätigte Maske speichern. Keine Testfortsetzung beim Systemstart."""
+    if UNIT.exists() or UNIT.is_symlink() or MARK.exists():
+        raise Stop(str(UNIT))
+    atomic(COPY,Path("bridge.sh").read_bytes())
+    # Die Sperre muss vor dem ersten Schreibzugriff den Datenträger erreicht haben.
+    content=f"""# BC250-CU-AUTOTEST
+[Unit]
+Description=BC250 verified routing
+After={TT}.service {FAN}.service
+Requires={TT}.service {FAN}.service
+ConditionPathExists=!{MARK}
+ConditionKernelVersion={platform.release()}
+[Service]
+Type=exec
+TimeoutStartSec=90
+ExecStartPre=/usr/bin/grep -qx 0x13fe {GPU}/device
+ExecStartPre=/usr/bin/bash -c 'echo "{board.info["toml"]}  {CONFIG}" | sha256sum -c -'
+ExecStartPre=/usr/bin/touch {MARK}
+ExecStartPre=/usr/bin/sync -f {ROOT}
+ExecStart=/usr/bin/bash -ec '/usr/bin/bash {COPY} {board.manager} set {" ".join(map(str,target))} && /usr/bin/sleep 120 && /usr/bin/rm {MARK}'
+[Install]
+WantedBy=multi-user.target
+"""
+    atomic(UNIT,content.encode())
+    try:
+        run("systemctl","daemon-reload")
+        run("systemctl","enable",UNIT.name)
+        run("systemctl","is-enabled",UNIT.name)
+    except BaseException:
+        uninstall()
+        raise
+    print("OK",UNIT)
+
+
+def uninstall():
+    """Fremde Startdienste und den Originalmanager unangetastet lassen."""
+    if UNIT.exists():
+        if not read(UNIT).startswith("# BC250-CU-AUTOTEST"):
+            raise Stop(str(UNIT))
+        run("systemctl","disable","--now",UNIT.name)
+        UNIT.unlink()
+        run("systemctl","daemon-reload")
+    MARK.unlink(missing_ok=True)
+    COPY.unlink(missing_ok=True)
+    print("OK",UNIT)

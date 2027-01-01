@@ -1,0 +1,13 @@
+.*
+!.gitignore
+!.gitattributes
+Sicherungen/
+__pycache__/
+*.pyc
+*.log
+*.json
+*.toml
+*.key
+*.pem
+*.env
+build/

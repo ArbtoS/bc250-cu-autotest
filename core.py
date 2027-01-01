@@ -1,0 +1,257 @@
+"""Planung und dauerhafte Protokollierung. Identischer Ablauf für Hardware und Simulation."""
+import itertools
+import json
+import os
+import time
+from pathlib import Path
+
+VERSION = "Beta 0.1"
+CLOCKS = [1500, 1700, 1850, 2000]
+LIMITS = [90, 85]  # CPU und GPU Edge in °C
+# Mindestdauer der ALU-Last in Sekunden. Im Abschlusstest laufen beide Pipelines wiederholt.
+SECONDS = {"quick": 4, "full": 12, "single": 12}
+SOAK = {"quick": 30, "full": 900}
+GAIN = 0.02  # Mindestens 2 % mehr Durchsatz pro WGP gegenüber der Referenz.
+NAMES = [f"{i//10}.{i//5%2}.{i%5}" for i in range(20)]
+
+
+def atomic(path, data):
+    """Datei und Verzeichniseintrag auch gegen plötzlichen Stromausfall absichern."""
+    tmp = path.with_suffix(path.suffix+".new")
+    with tmp.open("wb") as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(tmp, path)
+    if os.name == "posix":
+        fd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def mask(base, extra):
+    result = base.copy()
+    for name in extra:
+        i = NAMES.index(name)
+        result[i//5] |= 1 << (i%5)
+    return result
+
+
+def hidden(base):
+    return [n for i, n in enumerate(NAMES) if not base[i//5] & (1 << (i%5))]
+
+
+def credible(ref, sample, count):
+    """Indirekter Lastnachweis. Ein Gewinn innerhalb der Streuung genügt nicht."""
+    return sample["rate"] - ref["rate"] > max(
+        GAIN*count*ref["rate"], 3*(ref["mad"]+sample["mad"]))
+
+
+class Stop(RuntimeError):
+    """Ein sicherheitsrelevanter Befund beendet den gesamten Durchgang."""
+
+
+class Session:
+    def __init__(self, path, hw, plan=None):
+        self.path, self.hw = Path(path), hw
+        if plan:
+            self.data = dict(version=VERSION, plan=plan, hardware=hw.info, results={},
+                             active=None, best=None, finished=False)
+            self.save()
+        else:
+            self.data = json.loads(self.path.read_text("utf8"))
+        self.plan = self.data["plan"]
+        self.rows = self.data["results"]
+
+    def save(self):
+        atomic(self.path, json.dumps(self.data, indent=2, ensure_ascii=False).encode())
+
+    def recover(self):
+        """Unvollständige Versuche sperren. Ein abgebrochener Referenztest muss neu laufen."""
+        active = self.data["active"]
+        if active:
+            active.update(status="SUSPECT", reason="interrupted", interrupted=True)
+            self.data.setdefault("interruptions", []).append(active)
+            if active["extra"] and active["phase"] != "restore":
+                self.rows[active["key"]] = active
+            self.data["active"] = None
+            self.save()
+
+    def trial(self, phase, mhz, extra, ref=None):
+        """Ergebnis erst nach Rückkehr zur Referenz als abgeschlossen speichern."""
+        key = f"{mhz}/{phase}/" + ",".join(extra)
+        if key in self.rows and (extra or self.rows[key]["status"]=="PASS"):
+            return self.rows[key]
+        base = self.hw.base
+        target = mask(base, extra)
+        mode = self.plan["mode"]
+        duration = SOAK[mode] if phase == "soak" else SECONDS[mode]
+        row = dict(key=key, phase=phase, mhz=mhz, extra=list(extra), mask=target,
+                   cu=24+2*len(extra), status="UNTESTED", seconds=duration, measurements=[])
+        remaining = max(0, self.minimum-len(self.rows)-1)
+        soak_left = sum(not any(r["mhz"]==m and r["phase"]=="soak" for r in self.rows.values())
+                        for m in self.plan["clocks"] if m>=mhz and mode!="single")
+        eta = (remaining+1)*SECONDS[mode] + soak_left*(SOAK.get(mode,0)-SECONDS[mode])
+        print(f"[{len(self.rows)+1}] {key} | {row['cu']} CU | ~{eta} s + Vulkan", flush=True)
+        self.data["active"] = row
+        self.save()
+        start = time.monotonic()
+        switched = False
+        try:
+            self.hw.guard()
+            switched = True
+            self.hw.set(target)
+            self.hw.check(target)
+            for attempt in range(2):
+                result = self.hw.test(row, duration)
+                row["measurements"].append(result)
+                if result["errors"]:
+                    row["status"] = "FAIL" if attempt else "SUSPECT"
+                    row["reason"] = "verification"
+                    if attempt:
+                        break
+                    self.hw.guard()
+                    continue
+                if attempt:
+                    break
+                row["status"] = "PASS"
+                if extra and not credible(ref, result, len(extra)):
+                    row.update(status="SUSPECT", reason="throughput")
+                break
+            self.hw.check(target)
+            self.hw.guard()
+        except BaseException as exc:
+            status = str(exc).split(" ")[0]
+            row.update(status=status if status in ("TIMEOUT", "THERMAL", "CRASH") else "SUSPECT",
+                       reason=str(exc) or type(exc).__name__)
+            raise
+        finally:
+            row["elapsed"] = round(time.monotonic()-start, 3)
+            row["restoring"] = True
+            try:
+                self.save()
+            finally:
+                if switched and extra:
+                    self.hw.set(base)
+                    self.hw.check(base)
+            row.pop("restoring")
+            self.rows[key] = row
+            self.data["active"] = None
+            self.save()
+        return row
+
+    def execute(self):
+        """Je Takt absteigend nach Größe suchen. Nur eine bestandene Dauerlast zählt."""
+        if self.data["hardware"] != self.hw.info or self.data["version"] != VERSION:
+            raise Stop("Hardware / software / configuration mismatch")
+        if self.data["finished"]:
+            raise Stop("finished")
+        self.recover()
+        self.data.pop("abort", None)
+        self.data["best"] = None
+        candidates = hidden(self.hw.base)
+        single = self.plan.get("single")
+        if single:
+            if single not in candidates:
+                raise Stop("WGP")
+            candidates = [single]
+        clocks = self.plan["clocks"]
+        self.minimum = len(clocks)*(1+len(candidates)+(0 if single else 2+len(candidates)))
+        self.data.setdefault("original", self.hw.original)
+        self.data["entry"] = self.hw.original
+        self.save()
+        try:
+            for mhz in clocks:
+                self.hw.guard()
+                self.hw.clock(mhz)
+                # Auch nach Wiederaufnahme vor der ersten Last den Werkszustand setzen.
+                self.data["active"] = dict(phase="restore", extra=[], mhz=mhz)
+                self.save()
+                self.hw.set(self.hw.base)
+                self.hw.check(self.hw.base)
+                self.data["active"] = None
+                self.save()
+                ref = self.trial("reference", mhz, [])
+                if ref["status"] != "PASS":
+                    raise Stop("24 CU reference")
+                reference = ref["measurements"][0]
+                # Nach hartem Abbruch kein automatischer Neuversuch mit höherem Takt.
+                blocked = {n for r in self.rows.values()
+                           if r.get("interrupted") or r["status"] in ("CRASH","TIMEOUT")
+                           for n in r["extra"]}
+                good = [n for n in candidates if n not in blocked and
+                        self.trial("single", mhz, [n], reference)["status"] == "PASS"]
+                if single:
+                    continue
+                for count in range(len(good), -1, -1):
+                    for subset in itertools.combinations(good, count):
+                        if self.trial("group", mhz, subset, reference)["status"] != "PASS":
+                            continue
+                        final = self.trial("soak", mhz, subset, reference)
+                        if final["status"] != "PASS":
+                            continue
+                        # Der Gruppenwert allein könnte ein inaktives WGP verdecken.
+                        # Jedes Mitglied muss auch gegenüber der Gruppe ohne dieses WGP beitragen.
+                        if len(subset)>1:
+                            full = final["measurements"][0]
+                            for name in subset:
+                                reduced = tuple(n for n in subset if n!=name)
+                                control = self.trial("control",mhz,reduced,reference)
+                                if (control["status"]!="PASS" or not credible(
+                                        control["measurements"][0],full,1)):
+                                    final.update(status="SUSPECT",reason="control "+name)
+                                    self.save()
+                                    break
+                            if final["status"]!="PASS":
+                                continue
+                        best = self.data["best"]
+                        if not best or (final["cu"], mhz) > (best["cu"], best["mhz"]):
+                            self.data["best"] = final
+                        break
+                    else:
+                        continue
+                    break
+                else:
+                    raise Stop("soak")
+        except BaseException as exc:
+            self.data["abort"] = str(exc) or type(exc).__name__
+            self.save()
+            raise
+        finally:
+            self.data["rollback_pending"] = True
+            try:
+                self.save()
+            finally:
+                self.hw.restore()
+            self.data["rollback_pending"] = False
+            self.save()
+        self.data["finished"] = True
+        self.save()
+
+
+class Demo:
+    """Simulierte Register mit absichtlich unverträglicher Zweierkombination."""
+    base = [7]*4
+    info = {"simulation": True, "base": base}
+    original = base
+    def guard(self):
+        pass
+
+    def set(self, target):
+        self.current = target
+
+    def check(self, target):
+        if self.current != target:
+            raise Stop("readback")
+
+    def clock(self, mhz):
+        self.mhz = mhz
+
+    def restore(self):
+        self.set(self.original)
+
+    def test(self, row, duration):
+        extra = row["extra"]
+        return dict(rate=120+10*len(extra), mad=0, errors=int({"0.0.3","0.0.4"} <= set(extra)))

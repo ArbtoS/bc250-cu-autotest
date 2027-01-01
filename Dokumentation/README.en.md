@@ -21,12 +21,12 @@ cd bc250-cu-autotest
 
 **Try it without hardware** · Choose **21**. Look for `*** SIMULATION ***` above the sample results.
 
-**Before real load** · Save your work. Keep independent fan control running. During **6** and **8**, the TT governor stops temporarily and cannot throttle. If the machine freezes, temperature monitoring may also stop.
+**Before real load** · Save your work. Keep independent fan control running. During **6**, **8** and **24**, the TT governor stops temporarily and cannot throttle. If the machine freezes, temperature monitoring may also stop. **Never confirm `STOCK` with a custom CPU undervolt.** Stop if unsure.
 
 <details>
 <summary>Prerequisites and missing packages</summary>
 
-Use Python 3.11+, Bash, systemd, one AMDGPU render node on PCI device 1002:13fe on bus 01, UMR, libdrm, Mesa with RadeonSI, EGL and Vulkan, an active TT service and effective cooling. Check cooling locally and close GPU applications. The first check downloads three SHA-256 verified scripts, saves the TOML under `/var/lib/bc250-cu-autotest` and reads registers. The application leaves the kernel, BIOS, Secure Boot, TPM, IOMMU and CPU voltage alone.
+Use Python 3.11+, Bash, systemd, one AMDGPU render node on PCI device 1002:13fe on bus 01, UMR, libdrm, Mesa with RadeonSI, EGL and Vulkan, an active TT service and effective cooling. Check cooling locally and close GPU applications. The first check downloads three SHA-256 verified scripts, saves the TOML under `/var/lib/bc250-cu-autotest` and reads registers. The application leaves the kernel, BIOS, Secure Boot, TPM and IOMMU alone.
 
 On Bazzite review missing packages and the proposed transaction before layering packages. Possible host packages follow.
 
@@ -43,70 +43,94 @@ The [planner](../core.py) ranks by CU count, then clock. The [Linux adapter](../
 
 </details>
 
-- **2 – Temperatures**. Verify plausible CPU (`Tctl`) and GPU (`edge`) readings. Stop if missing. The stop limits are 90 °C for CPU and 85 °C for GPU.
+- **2 – Temperatures**. Verify plausible CPU (`Tctl`) and GPU (`edge`) readings. Stop if missing. Single tests stop at 80 °C CPU or 75 °C GPU.
 - **1 – System check**. Resolve errors first. Verify 24 active CUs and a usable TT profile up to its maximum clock.
 - **3 – Reference** starts real load after confirmation with `YES` (German `JA`). Check for `PASS` with **14**. Investigate any other result first.
-- Choose **4 – Quick scan** or **8 – Complete run**. In **8**, Enter selects 15 minutes for the final load alone. The entire test takes longer.
-- **14 – Results**. Stop here for testing only. Install the curve separately with **10** and the mask with **15** for this session or **17** for next boot.
+- **24 – Complete run** tests CPU undervolting, extra CUs, GPU clocks and combined load. **8** runs GPU tests only. **23** is optional CPU overclocking.
+- **14 – Results**. Use **25** to run a passing combined profile under supervision until `Ctrl+C`. Installation is never automatic.
 
 ## After an interruption
 
 Press `Ctrl+C` and wait for restoration. Reboot after a freeze or unverified rollback. After a reboot, reopen the menu with `./start.sh`.
 
-**9** shows the last attempt. Check results with **14** and sensors with **2**. Resolve the cause before resuming with **12**. `ARCHIVE` sets the pending run aside for a new scan.
+Read **9** and **14**. Resolve the cause of a crash lock first. Use **19**, **18**, **16** and **11** as needed. **26** archives prior approvals and clears the lock after confirmation. Retest afterwards. **12** resumes eligible unlocked GPU tests.
 
 <details>
 <summary>Recovery and interrupted tests</summary>
 
 1. Reboot after a freeze and inspect **9**. It shows the phase, extra WGPs, mask, targets and latest available sample with UTC time. Under load samples are saved about every five seconds. Unknowns appear as `?`. A pending test does not prove a crash or defect.
 2. Check **14** and sensors. If clocks are uncertain after a killed process, reboot or reset TT with **19**.
-3. Run **12** after investigating the cause. After confirmation an interrupted voltage baseline, reserve test or final TT load restarts from the beginning of that phase. Completed checks remain saved. Interrupted voltage search points are skipped. A failed mandatory check cannot authorize adoption. Interrupted individual WGPs are excluded as suspect. Tests never resume automatically at boot.
+3. For an unlocked, resumable GPU run, use **12** after investigating the cause. After confirmation an interrupted voltage baseline, reserve test or final TT load restarts from the beginning of that phase. Completed checks remain saved. Interrupted voltage search points are skipped. A failed mandatory check cannot authorize adoption. Interrupted individual WGPs are excluded as suspect. Tests never resume automatically at boot.
 
 </details>
 
-## All 21 functions
+<a name="all-21-functions"></a>
+
+## All 26 functions
 
 <details>
-<summary>Show options 1 to 21</summary>
+<summary>Show options 1 to 26</summary>
 
 | No. | Menu | Input and effect |
 | --- | --- | --- |
 | 1 | Check system | Reads registers, downloads test scripts and backs up TT settings. Resolve errors before applying load. |
 | 2 | Show temperature channels | Shows sensor paths, readings and limits without load or root privileges. |
-| 3 | 24-CU reference without switching | Tests the active stock mask for at least 60 seconds without switching. |
+| 3 | 24-CU reference at 1500 MHz | Test the active 24 CUs for at least 60 seconds. |
 | 4 | Quick scan | Tests individual WGPs and combinations at 1500 MHz with a 30-second final load. |
-| 5 | Automatic full scan | Finds the best mask with the existing curve. At least 15 minutes of final load per clock. |
+| 5 | Automatic full scan | Test WGPs with TT defaults and 15 minutes of final load per step. |
 | 6 | Undervolt verified mask only | Uses a verified mask from 5 or 8. Enter minutes. Inspect the draft with 14 before installation. |
 | 7 | Endurance test | Choose `1` for active 24 CUs or `2` for the verified mask, then enter minutes. |
-| 8 | Complete run with undervolting and endurance test | Tests reference, WGPs, combinations, voltage and TT endurance. Enter minutes. |
+| 8 | GPU scan with undervolting | Tests reference, WGPs, combinations, voltage and TT endurance. Enter minutes. |
 | 9 | Show last interruption | Shows the last attempt and readings. Investigate before resuming. |
-| 10 | Install tested TT draft | Replaces `/etc/cyan-skillfish-governor-tt/config.toml` after confirmation and restarts TT. Revert with 11. |
+| 10 | Install tested TT draft | Install the GPU draft with a dedicated monitoring service. Undo with 11. |
 | 11 | Restore previous TT curve | Restores the backed-up TT curve. First remove the boot service with 18 and restore 24 CUs with 16. |
 | 12 | Resume scan | Uses the saved plan after confirmation. Omit new clocks and durations. |
 | 13 | Retest one WGP | Enter an ID from 1 as `SE.SH.WGP`, for example `0.1.4`. Tests the reference and that WGP. |
 | 14 | Show results | Reads the current hardware report. Also check 9 after interruption. |
-| 15 | Apply best result live | Activates the verified mask immediately. Revert with 16. |
+| 15 | Apply best result live | Use a monitored GPU mask for this session. End with 16. |
 | 16 | Restore 24 CU | Restores 24 CUs live. Boot settings remain in effect. |
-| 17 | Persist best result | Configures the verified mask for next boot. After a combined scan use 10 first. Revert with 18. |
+| 17 | Persist best result | Configures the verified mask for next boot. After GPU scan 8 use 10 first. Revert with 18. |
 | 18 | Remove autotest boot service | Removes only this project's boot service. Also use 16 for the live session. |
 | 19 | Recover TT profile | Removes a leftover temporary TT profile. Reboot if register state is uncertain. |
 | 20 | Open upstream WGP editor | Manual changes outside test logic. Move with arrows or `hjkl`, toggle with Space, review with Enter or `a`. Press `y` to confirm or `q` to quit. |
 | 21 | Simulate without hardware | Simulates a quick scan. Results apply only to the simulation. |
+| 22 | Test CPU undervolting | Reduce the CPU curve at 3500 MHz. If too warm, step down to 3200 MHz. |
+| 23 | Test CPU overclock with undervolting | Optional CPU OC only after verified undervolting. |
+| 24 | Complete run with CPU UV, CU, GPU clocks and mixed load | Optimize CPU first, then GPU and mixed load. No CPU OC. |
+| 25 | Use verified profile until Ctrl+C | Temporarily use the last compatible profile. Restore with Ctrl+C. |
+| 26 | Review and acknowledge crash lock | Inspect the lock. Acknowledge only after investigation, then retest. |
 
 Each WGP contains two compute units (CUs). The mask selects active WGPs. TT means the Cyan Skillfish TT governor.
 
 </details>
 
 <details>
+<summary>CPU undervolting, thermal headroom and combined validation</summary>
+
+**Requirements.** Options 22–25 require `/usr/bin/stress-ng` with `--verify`. On Bazzite, review the transaction proposed by `rpm-ostree install stress-ng` before proceeding. Reboot and check **1**. The first CPU access downloads ten SHA-256-verified Python modules from [bc250-collective](https://github.com/bc250-collective/bc250_smu_oc/tree/17294cb495cf80bbd27254c711af4742c979d951). Resolve blocked PCI access, competing SMU controllers or missing sensors before testing. Keep protections enabled.
+
+1. **Baseline** · All tests require 24 active CUs and begin with a GPU cap of 1500 MHz. The manager uses [TT default points](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/default-config.toml) within 1000–2000 MHz, including 800 mV at 1500 MHz from the next higher point. Custom clock and voltage points are excluded from the baseline. The original TOML is backed up. BIOS, CPU core count and fan control remain unchanged.
+2. **Check the CPU** · Type `STOCK` only for an unmodified CPU. For a custom profile, the supported setup requires `/etc/bc250-smu-oc.conf` and a successful service start at 3500 MHz. Compare the displayed scale with the active profile before typing `PROFILE` (German `PROFIL`). A single voltage reading is insufficient. The manager temporarily sets scale 0 and restores the original parameters at the end. Keep competing control tools closed and avoid manual changes during testing.
+3. **CPU undervolting** · Begin at 3500 MHz and scale 0. Decrease by two scale units at a time down to −18. Scale is a curve coefficient, not mV. Each point runs for 30 seconds. The daily candidate with two units of margin runs for at least 15 minutes. Reported VID and active core clocks are checked. Measured VID at or above 1250 mV stops the test. This provides no electrical voltage clamp.
+4. **Temperature** · Both sensors stay active. At 78 °C CPU or an early critical rise during CPU-only load, the workload stops early. After cooling, 3400, 3300 and 3200 MHz are tried only if supported by [CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html). Each step restarts from scale 0. Original Linux caps are restored. No target below 3200 MHz is allowed. Idle clocks can be lower. Missing support, inconsistent readings or actual limit violations stop the run.
+5. **Option 24** · The verified CPU undervolt stays active. At 1500 MHz, the program tests 24 CUs, individual WGPs and a progressively larger group. Higher GPU stages only use passing units. A failing higher reference falls back to a passing stage. Three consecutive verification errors stop the run. Where possible, the manager retests 50 MHz below the best mask’s peak clock, then tests GPU undervolting and at least 15 minutes of concurrent CPU and GPU load. A failed mixed test blocks combined approval.
+6. **Headroom** · Single tests stop at CPU 80 °C or GPU 75 °C. Mixed and monitored operation stop at 85 and 80 °C respectively. Before stages requiring cooldown, both readings must stay below 75 and 70 °C for five seconds. The cooldown timeout is 180 seconds. Margins track custom limits. A rapid temperature rise can stop the load sooner.
+7. **Option 23 only** · Optional CPU overclocking in 25 MHz steps up to 3600 MHz following a verified voltage reduction. Insufficient headroom skips OC. The daily clock is one step below the best OC result, bounded by the successful baseline.
+
+**Results.** Under `/var/lib/bc250-cu-autotest`, `cpu-last.json` records the run and `processor.json` holds CPU approval. **25** rechecks the match and includes the GPU draft for a passed combined run. Use `Ctrl+C` to restore. No CPU autostart. Use **8** for independent GPU adoption. After a combined run crashes, investigate before unlocking and restarting.
+
+</details>
+
+<details>
 <summary>Duration, clocks and verified masks</summary>
 
-The stock mask must already be active for **3**, **7** (choice 1) and the start of **8**. Initial load uses the current TT profile and can reach its maximum clock. Check the sensors and profile first. The WGP search then starts at 1500 MHz by default.
+All tests start at 24 CUs, 1500 MHz GPU and 3500 MHz CPU. A known CPU undervolt is temporarily reset. The search follows a passing reference.
 
 **7** accepts 1–1440 minutes. For the final TT load in **8** and **6**, choose 15–1440 minutes. The default is 15 minutes. Test blocks run to completion, so total time can be longer. The complete run includes individual checks and omits the redundant quick scan. No result is applied automatically.
 
-`state.verified.json` stores the last completed full or combined result separately. **7** (choice 2) and **6** require a matching test from this version. After installing a new curve run another full scan before lowering voltages again. The active report and approval commands refer to the current run.
+`state.verified.json` stores the last completed full or combined result separately. **7** (choice 2) and **6** require a matching test from this version. After installing a new curve run another full scan before lowering voltages again. Option 24 uses separate approval. The active GPU report refers to the current run.
 
-Quick uses 1500 MHz and a 30-second final load. Full runs at least 15 minutes of final load per clock. The estimate excludes Vulkan, compilation and additional combinations. The first step must be at most 1500 MHz. Temperature limits can be lowered. TT must have safe points covering the target. The test uses the next higher point's voltage as TT does and retains thermal control. A systemd drop-in under `/run` binds the profile for TT only. The service restarts on every change. Inconsistent clock readings, lost sensors, thermal limits or known competing governors stop the test.
+Quick uses 1500 MHz and a 30-second final load. Full runs at least 15 minutes of final load per clock. The estimate excludes Vulkan, compilation and additional combinations. The first step must be 1500 MHz. Temperature limits can be lowered. The temporary TT curve contains standard points up to the target. The test uses the next higher point's voltage as TT does and retains thermal control. A systemd drop-in under `/run` binds the profile for TT only. The service restarts on every change. Inconsistent clock readings, lost sensors, thermal limits or known competing governors stop the test.
 
 </details>
 
@@ -123,10 +147,10 @@ Quick uses 1500 MHz and a 30-second final load. Full runs at least 15 minutes of
 An independent monitor samples both channels roughly every 250 ms during tests, clock transitions, pauses and rollback. An error, changed mapping, limit violation or more than two seconds without a sample stops the test. The terminal displays temperatures, frequency and voltage during load. The report includes peaks. [Eight-core telemetry](https://github.com/higorprado/bc250-8core-telemetry-report) can give misleading per-core readings. The test uses neither these values nor a maximum across all sensors. Extra channels such as VRAM and hotspot have no separate cut-off here. A frozen kernel or a killed process can prevent software monitoring. Keep independent fan control running.
 
 1. Run **2** and **1**. The combined test requires an enabled TT service, compatible safe-points TOML and VDDGFX telemetry. Only a live test can verify write support.
-2. Run **8**. Both **8** and **6** temporarily stop TT. The WGP scan uses the existing voltage for each frequency according to the [TT source](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/src/main.rs) and the GPU pp_od_clk_voltage interface. TT cannot throttle while stopped. Keep other clock tools closed.
+2. Run **8**. Both **8** and **6** temporarily stop TT. The WGP scan uses the standard voltage for each frequency according to the [TT source](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/src/main.rs) and the GPU pp_od_clk_voltage interface. TT cannot throttle while stopped. Keep other clock tools closed.
 3. With the best passing mask the tool also checks intermediate points between the starting and target clock. It reduces voltage in 10 mV steps by up to 40 mV. A calculation error ends the search at that point. It retests the last passing value with 10 mV headroom up to the original voltage. These are experimental parameters. Missing telemetry or a median deviation above 8 mV or 3% frequency under load stops the run.
-4. TT then checks the temporary draft under varying loads for at least 15 minutes. Its maximum frequency is that of the best WGP mask. Points below the starting frequency remain unchanged. The draft is stored at `/var/lib/bc250-cu-autotest/state.draft.toml`. Normal completion restores the original mask and governor. The test leaves the original TOML untouched.
-5. Review **14**. Only a confirmed **10** replaces the TOML and restarts TT. The safe-point table is regenerated and may lose comments. WGP activation requires separate confirmation. After a combined scan, **15** and **17** require the tested curve. To revert, use **18** if necessary, then **16** and **11**. Rollback checks the backup and refuses to overwrite subsequent manual changes.
+4. TT then checks the temporary draft under varying loads for at least 15 minutes. Its maximum frequency is that of the best WGP mask. Points below the starting frequency use TT defaults. The draft is stored at `/var/lib/bc250-cu-autotest/state.draft.toml`. Normal completion restores the original mask and governor. The test leaves the original TOML untouched.
+5. Review **14**. For a standalone GPU run, only a confirmed **10** replaces the TOML and restarts TT. The safe-point table is regenerated and may lose comments. WGP activation requires separate confirmation. After a combined scan, **15** and **17** require the tested curve. To revert, use **18** if necessary, then **16** and **11**. Rollback checks the backup and refuses to overwrite subsequent manual changes.
 
 </details>
 
@@ -146,17 +170,17 @@ Column 4 of `SE0.SH1` gives ID `0.1.4` for option 13. This WGP passed at 1500 MH
 
 1. The 24-CU reference must pass. OpenGL samples are checked against Python. Vulkan checks calculations against the CPU and repeated rendered frames for discrepancies.
 2. Each additional WGP must improve throughput individually. The threshold is over 2% per additional WGP and more than three times the sum of median absolute deviations. The final group is compared against controls with each member removed in turn. This evidence is indirect. Driver behaviour, thermal control and background activity affect results.
-3. PASS covers only the tested load. FAIL indicates two verification failures. SUSPECT includes inconclusive throughput and interrupted attempts. TIMEOUT, CRASH and THERMAL stop the run. UNTESTED means no test. No result proves a physical defect. Missing power and voltage values may be null.
-4. Normal cancellation restores saved registers. After a freeze reboot, read **14** and use **12**. If a killed process left a TT profile, use **19** first and reboot if registers are uncertain. Start a new run after a system change. No tests start on boot. State is committed atomically before switching masks and before rollback.
+3. PASS covers only the tested load. FAIL indicates a verification failure. SUSPECT includes inconclusive throughput and interrupted attempts. TIMEOUT, CRASH and THERMAL stop the run. UNTESTED means no test. No result proves a physical defect. Missing power and voltage values may be null.
+4. Normal cancellation restores saved registers. After a freeze reboot and check **9**. If a killed process left a TT profile, use **19** first and reboot if registers are uncertain. Start a new run after a system change. No tests start on boot. State is committed atomically before switching masks and before rollback.
 
 </details>
 
 <details>
 <summary>Apply, revert and uninstall</summary>
 
-**15** activates the best result live. **17** separately saves it for the next boot. Both require a completed full test at the maximum TT safe point and explicit confirmation. Neither permanently changes the governor. The service checks kernel and TOML, then sets a persistent interlock before writing. It clears after 120 seconds of successful runtime. Later crashes are outside this window. For boot trouble temporarily append `systemd.mask=bc250-cu-autotest.service` at the boot menu. Run **18** and **16**. The English upstream **20** allows manual changes outside the test logic.
+**15** activates the best result live. **17** separately saves it for the next boot. Both require a completed full test at the maximum TT safe point and explicit confirmation. Neither permanently changes the governor. The service checks kernel and TOML, then sets a persistent interlock before writing. The boot marker stays until orderly shutdown. The dedicated monitors attempt to restore the stock mask or the backed-up, unmodified TT configuration on a detected failure. For boot trouble temporarily append `systemd.mask=bc250-cu-autotest.service` at the boot menu. Run **18** and **16**. **10** installs `bc250-autotest-curve.service` and **15** starts `bc250-autotest-live` for this session. Undo these profiles with **18**, **16** and **11** before further tests. The English upstream **20** allows manual changes outside the test logic.
 
-To uninstall, remove the service, use **19** if necessary, restore 24 CUs and delete the clone. Results and backups remain in `/var/lib/bc250-cu-autotest`. Archive them before removal. If needed, use `rpm-ostree uninstall` only for packages layered for these tests and reboot.
+To uninstall, use **18**, **16** and **11** for an installed curve, use **19** if necessary, restore 24 CUs and delete the clone. Results and backups remain in `/var/lib/bc250-cu-autotest`. Archive them before removal. If needed, use `rpm-ostree uninstall` only for packages layered for these tests and reboot.
 
 </details>
 
@@ -167,7 +191,7 @@ Finish running tests and any planned resume before changing versions. Save resul
 
 ## Validation · 01.01.2027
 
-Beta 0.31 returns to the menu after each action. Direct commands still run once. Beta 0.3 reports remain readable. Resuming or applying results requires the same program version as the test. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
+Beta 0.4 adds CPU tests, temperature headroom and monitored operation. Direct commands still run once. Beta 0.3 reports remain readable. Resuming or applying results requires the same program version as the test. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
 
 </details>
 
@@ -178,7 +202,9 @@ The menu uses the terminal language (`LANG`). Values starting with `de` select G
 
 Append the command to `./start.sh`. For option 13 with a WGP ID use `./start.sh single 0.1.4`. Option **8** also accepts `tune`.
 
-1 `check` · 2 `sensors` · 3 `reference` · 4 `quick` · 5 `full` · 6 `undervolt` · 7 `long` · 8 `all` · 9 `last` · 10 `accept-curve` · 11 `undo-curve` · 12 `resume` · 13 `single` · 14 `report` · 15 `apply` · 16 `stock` · 17 `persist` · 18 `remove` · 19 `recover` · 20 `editor` · 21 `demo`
+`./start.sh suite --dry-run`
+
+1 `check` · 2 `sensors` · 3 `reference` · 4 `quick` · 5 `full` · 6 `undervolt` · 7 `long` · 8 `all` · 9 `last` · 10 `accept-curve` · 11 `undo-curve` · 12 `resume` · 13 `single` · 14 `report` · 15 `apply` · 16 `stock` · 17 `persist` · 18 `remove` · 19 `recover` · 20 `editor` · 21 `demo` · 22 `cpu-uv` · 23 `cpu-oc` · 24 `suite` · 25 `cpu-live` · 26 `unlock`
 
 Preview the complete run and report without hardware
 
@@ -194,6 +220,6 @@ Preview the complete run and report without hardware
 ./start.sh long --best --minutes 60
 ```
 
-Use `--clocks` with `quick`, `single`, `full` and `all`. List increasing MHz values without spaces or duplicates, starting at 500–1500 MHz and ending at most at 2000 MHz within the TT profile. `--cpu` (1–90 °C) and `--gpu` (1–85 °C) set integer stop thresholds. The example lowers both. See `./start.sh --help` for options.
+Use `--clocks` with `quick`, `single`, `full` and `all`. List increasing MHz values without spaces or duplicates, starting at 1500 MHz and ending at most at 2000 MHz within the TT profile. `--cpu` (1–90 °C) and `--gpu` (1–85 °C) set integer stop thresholds. The example lowers both. See `./start.sh --help` for options.
 
 </details>

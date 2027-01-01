@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 import runs
+import supervisor
 from core import CLOCKS, LIMITS, NAMES, VERSION, Demo, Session, Stop, atomic, hidden, mask
 
 DE = os.getenv("LANG","").startswith("de")
@@ -15,12 +16,12 @@ DEMO = Path(".simulation.json")
 ACTIONS = {
     "check": ("System prüfen", "Check system"),
     "sensors": ("Temperaturkanäle anzeigen", "Show temperature channels"),
-    "reference": ("24-CU-Referenz ohne Umschaltung", "24-CU reference without switching"),
+    "reference": ("24-CU-Referenz bei 1500 MHz", "24-CU reference at 1500 MHz"),
     "quick": ("Schnelltest", "Quick scan"),
     "full": ("Automatischer Volltest", "Automatic full scan"),
     "undervolt": ("Nur Undervolting mit geprüfter Maske", "Undervolt verified mask only"),
     "long": ("Langzeittest", "Endurance test"),
-    "all": ("Gesamtlauf mit Undervolting und Langzeittest", "Complete run with undervolting and endurance test"),
+    "all": ("GPU-Gesamtlauf mit Undervolting", "GPU scan with undervolting"),
     "last": ("Letzten Abbruch anzeigen", "Show last interruption"),
     "accept-curve": ("Geprüften TT-Entwurf übernehmen", "Install tested TT draft"),
     "undo-curve": ("Vorherige TT-Kurve wiederherstellen", "Restore previous TT curve"),
@@ -33,7 +34,12 @@ ACTIONS = {
     "remove": ("Eigene Startautomatik entfernen", "Remove autotest boot service"),
     "recover": ("Temporäres TT-Profil entfernen", "Recover TT profile"),
     "editor": ("Originalen WGP-Editor öffnen", "Open upstream WGP editor"),
-    "demo": ("Simulation ohne Hardware", "Simulate without hardware")}
+    "demo": ("Simulation ohne Hardware", "Simulate without hardware"),
+    "cpu-uv": ("CPU-Undervolting testen", "Test CPU undervolting"),
+    "cpu-oc": ("CPU-Takt mit Undervolting testen", "Test CPU overclock with undervolting"),
+    "suite": ("Gesamtlauf mit CPU-UV, CU, GPU-Takt und Mischlast", "Complete run with CPU UV, CU, GPU clocks and mixed load"),
+    "cpu-live": ("Geprüftes Profil bis Strg+C verwenden", "Use verified profile until Ctrl+C"),
+    "unlock": ("Absturzsperre prüfen und quittieren", "Review and acknowledge crash lock")}
 
 
 def tr(de,en):
@@ -42,6 +48,9 @@ def tr(de,en):
 
 def confirm(action):
     print(tr(*ACTIONS[action]))
+    if action in ("apply","persist","accept-curve"):
+        print(tr("Eigene systemd-Überwachung mit automatischer Rückstellung bei Fehlern.",
+                 "Dedicated systemd monitor with automatic rollback on failure."))
     print(tr("Risiko eines Systemstillstands. Arbeit sichern und Spiele schließen.",
              "Hard lock possible. Save work and close games."))
     if input(tr("Mit JA bestätigen > ","Type YES > "))!=tr("JA","YES"):
@@ -99,7 +108,14 @@ def report(data):
         lines.append(str(data["abort"]))
     best = data.get("best")
     if best and data["finished"]:
-        lines.append(tr("Bester Testwert","Best observed")+f" ({data['plan']['mode']}) "
+        if data.get("backoff"):
+            lines.append("MHz backoff "+str(data["backoff"]))
+        if data.get("peak_result"):
+            peak=data["peak_result"]
+            lines.append(tr("Maximum","Peak")+f" {peak['cu']} CU | {peak['mhz']} MHz")
+            lines.append(tr("Niedrigste bestandene mV je MHz","Lowest passing mV by MHz")
+                         +" "+str(data.get("voltage_min",{})))
+        lines.append(tr("Geprüftes Profil","Verified profile")+f" ({data['plan']['mode']}) "
                      +f"{best['cu']} CU | {best['mhz']} MHz | "+",".join(map(hex,best["mask"])))
         lines.append("Peak °C / MHz / mV / W "+str(best["measurements"][0].get("peak","—")))
     if data.get("thermal"):
@@ -130,9 +146,9 @@ def plan_for(args):
     if not minimum<=minutes<=runs.MAX_MINUTES:
         raise Stop(f"--minutes {minimum}..{runs.MAX_MINUTES}")
     clocks = args.clocks or (CLOCKS if args.action in ("full","all","tune") else CLOCKS[:1])
-    if (not clocks or clocks!=sorted(set(clocks)) or not 500<=clocks[0]<=1500
+    if (not clocks or clocks!=sorted(set(clocks)) or clocks[0]!=1500
             or clocks[-1]>2000 or not 1<=args.cpu<=90 or not 1<=args.gpu<=85):
-        raise Stop("MHz 500–1500 … 2000 / CPU 1–90 / GPU 1–85")
+        raise Stop("MHz 1500 … 2000 / CPU 1–90 / GPU 1–85")
     single = None
     if args.action=="single":
         single = args.wgp or input("SE.SH.WGP > ")
@@ -253,12 +269,27 @@ def main():
         args.action="all"
     if not args.action and not args.dry_run:
         return menu(args)
+    cpu_action=args.action in supervisor.CPU_ACTIONS
+    if not 1<=args.cpu<=90 or not 1<=args.gpu<=85:
+        raise Stop("CPU 1–90 / GPU 1–85")
+    if cpu_action and (args.minutes is not None or args.best or args.clocks):
+        raise Stop("CPU / fixed plan")
     if args.action=="resume" and (args.minutes is not None or args.best or args.clocks):
         raise Stop(tr("Fortsetzung verwendet den gespeicherten Testplan.","Resume uses the saved test plan."))
-    if args.dry_run and args.action in ("sensors","check"):
+    if args.dry_run and args.action in ("sensors","check","unlock"):
         raise Stop("--dry-run quick | full | tune")
     if args.dry_run or args.action=="demo":
         print("*** SIMULATION ***")
+        if cpu_action:
+            if args.action=="cpu-live":
+                raise Stop("cpu-live / hardware")
+            def simulate_gpu():
+                args.action="all"
+                plan=plan_for(args)
+                plan["suite"]=True
+                scan(DEMO,Demo(),plan)
+            supervisor.simulate(args.action,DEMO,simulate_gpu)
+            return
         if args.action=="last":
             print(details(runs.latest(DEMO,json.loads(DEMO.read_text()) if DEMO.exists() else {})))
             return
@@ -298,7 +329,39 @@ def main():
     lock=(hw.ROOT/"lock").open("a")
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     path=hw.ROOT/"state.json"
+    import sentinel
     action=args.action
+    if action in ("last","report","unlock"):
+        for marker in (sentinel.PENDING,sentinel.FAULT,hw.MARK,hw.ROOT/"live-pending",hw.ROOT/"curve-pending"):
+            if marker.exists():
+                print(marker.name,marker.read_text())
+    if action=="unlock":
+        if hw.UNIT.exists() or hw.active(sentinel.LIVE) or hw.active(sentinel.CURVE_UNIT.stem):
+            raise Stop("18 / 16 / 11")
+        if not any(p.exists() for p in (sentinel.PENDING,sentinel.FAULT,hw.MARK,hw.ROOT/"live-pending",hw.ROOT/"curve-pending")):
+            return
+        print(tr("Nur nach Prüfung der Ursache. Vorherige Freigaben werden archiviert.",
+                 "Investigate first. Prior approvals will be archived."))
+        confirm(action)
+        board=hw.Board(dict(clocks=[],limits=LIMITS))
+        board.check_stock()
+        if sentinel.CURVE_UNIT.exists():
+            rec=json.loads((hw.ROOT/"previous.json").read_text())
+            if rec["before"]!=board.info["toml"]:
+                raise Stop("TT / 11")
+            sentinel.remove_curve_watch()
+        archive=hw.ROOT/("blocked-"+str(time.time_ns()))
+        archive.mkdir(mode=0o700)
+        for item in (path.with_suffix(".verified.json"),hw.ROOT/"processor.json",path,
+                     path.with_suffix(".draft.toml"),hw.MARK,hw.ROOT/"live-pending",hw.ROOT/"curve-pending",
+                     sentinel.PENDING,sentinel.FAULT):
+            if item.exists():
+                item.rename(archive/item.name)
+        return
+    if action in ("last","report") and (hw.ROOT/"cpu-last.json").exists():
+        supervisor.show(json.loads((hw.ROOT/"cpu-last.json").read_text()))
+        if not path.exists():
+            return
     if action=="last":
         print(details(runs.latest(path,json.loads(path.read_text()) if path.exists() else {})))
         return
@@ -314,6 +377,12 @@ def main():
         confirm(action)
         hw.uninstall()
         return
+    if action not in ("stock","undo-curve","report","last","check"):
+        if (sentinel.FAULT.exists() or sentinel.PENDING.exists() or hw.MARK.exists()
+                or (hw.ROOT/"live-pending").exists()):
+            raise Stop("9 / 26")
+        if sentinel.CURVE_UNIT.exists() and action not in ("apply","persist"):
+            raise Stop("TT / 11")
     if action=="editor":
         board=hw.Board(None,False)
         atomic(hw.ROOT/"editor.json",json.dumps(board.original).encode())
@@ -322,12 +391,35 @@ def main():
     if action=="stock":
         board=hw.Board(None,False)
         confirm(action)
+        if hw.active(sentinel.LIVE):
+            hw.run("systemctl","stop",sentinel.LIVE)
+        if hw.active(hw.UNIT.stem):
+            raise Stop("18")
         hw.apply(board,board.base)
+        return
+    if cpu_action:
+        args.action="all" if action=="suite" else "reference"
+        plan=plan_for(args)
+        plan["suite"]=action=="suite"
+        board=hw.Board(plan)
+        print(tr("CPU-Experiment. Dauerhafter Hardwaredefekt möglich. Kein CPU-Autostart.",
+                 "Experimental CPU changes can permanently damage hardware. No CPU autostart."))
+        confirm(action)
+        prepared=supervisor.prepare(board,action,hw.ROOT,DE)
+        if action=="cpu-live":
+            supervisor.validated_live(board,path,prepared[0])
+        sentinel.begin(action)
+        with supervisor.standards(board,prepared) as chip:
+            supervisor.run_cpu(board,action,path,prepared,lambda:scan(path,board,plan),chip)
+        sentinel.finish()
         return
     saved = None
     if action in ("apply","persist","resume","accept-curve"):
         saved=json.loads(path.read_text())
         plan=saved["plan"]
+        if plan.get("suite"):
+            raise Stop(tr("Kombiprofil nur überwacht über 25. Einzelprofile separat testen.",
+                          "Combined profile requires 25. Test standalone profiles separately."))
     else:
         plan=plan_for(args)
     if action=="undo-curve":
@@ -348,24 +440,51 @@ def main():
 
     if action=="check":
         print(tr("Kombitest-Voraussetzungen","Combined test prerequisites"),hw.tune_status(board))
+        import processor
+        print("stress-ng",os.access("/usr/bin/stress-ng",os.X_OK))
+        try:
+            print("CPU",processor.origin())
+            print("CPUFreq MHz",[f for f in range(processor.STOCK-processor.DOWN,processor.FLOOR-1,-processor.DOWN)
+                                 if processor.Cap().supported(f)])
+        except (Stop,ValueError,OSError) as exc:
+            print("CPU STOP",exc)
         print("OK | "+tr("Lesetest. Schreibzugriff ungeprüft.","Read test. Writes unverified."))
         return
     if action=="undo-curve":
+        if hw.active(sentinel.LIVE):
+            raise Stop("16")
         original=hw.previous_curve(board)
         print(hw.points(original))
         confirm(action)
-        hw.replace_curve(board,original)
+        sentinel.remove_curve_watch()
+        try:
+            hw.replace_curve(board,original)
+        except BaseException:
+            sentinel.block("TT undo failed")
+            raise
         return
     if action in ("apply","persist","accept-curve"):
         print(report(saved))
         best=saved["best"]
         if action=="accept-curve":
+            board.check_stock()
+            if sentinel.CURVE_UNIT.exists() or sentinel.CURVE_UNIT.is_symlink():
+                raise Stop("11")
             draft=hw.validated_draft(board,saved,path)
             print(hw.points(draft))
             print(tr("Ersetzt die TT-Kurve einschließlich Höchsttakt. WGP-Maske bleibt unverändert.",
                      "Replaces TT curve including maximum frequency. WGP mask unchanged."))
             confirm(action)
+            sentinel.begin(action)
             hw.replace_curve(board,draft,remember=True)
+            try:
+                sentinel.curve_watch(board,draft)
+            except BaseException:
+                sentinel.remove_curve_watch()
+                if hw.CONFIG.read_bytes()==draft:
+                    sentinel.rollback_curve(saved["curve"]["sha256"])
+                raise
+            sentinel.finish()
             return
         expected=saved["hardware"].copy()
         if plan.get("tune"):
@@ -375,26 +494,41 @@ def main():
             or best["phase"]!="soak" or best["mask"]!=mask(board.base,best["extra"])
             or best["mhz"]!=hw.maximum(board.raw)):
             raise Stop(tr("Volltest beim TT-Höchsttakt erforderlich.","Full test at TT maximum required."))
+        if not plan.get("tune") and hw.points(board.raw)!=hw.points(board.standard):
+            raise Stop(tr("Abweichende TT-Kurve. GPU-Gesamtlauf 8 und 10 erforderlich.",
+                          "Different TT curve. Use GPU scan 8 and 10."))
+        if plan.get("tune") and not hw.active(sentinel.CURVE_UNIT.stem):
+            raise Stop("TT monitor")
         confirm(action)
         if action=="persist":
             hw.install(board,best["mask"])
         else:
-            hw.apply(board,best["mask"])
+            sentinel.start_live(board,best["mask"])
         return
-    if (plan.get("total") or plan["mode"]=="reference" or
-            (plan["mode"]=="long" and not plan.get("use_best"))) and board.original[:4]!=board.base:
-        raise Stop("24 CU / ./start.sh stock")
+    board.check_stock()
     print({k:v for k,v in plan.items() if k not in ("source","clocks") or
            (k=="clocks" and plan["mode"] not in ("reference","long"))})
     if plan.get("source"):
         print("SPI",plan["source"]["mask"],plan["source"]["mhz"],"MHz")
-    if plan.get("tune") and max(plan["clocks"])>hw.maximum(board.raw):
+    if plan.get("tune") and max(plan["clocks"])>hw.maximum(board.standard):
         raise Stop("TT MHz / --clocks")
     if plan.get("tune"):
         print(tr("TT wird zeitweise gestoppt. Feste GPU-Werte, danach Absenkung bis 40 mV. Kein automatisches Speichern in /etc.",
                  "TT stops temporarily. Fixed GPU settings, then up to 40 mV reduction. No automatic write to /etc."))
     confirm(action)
-    scan(path,board,None if saved else plan)
+    prepared=supervisor.prepare(board,action,hw.ROOT,DE)
+    sentinel.begin(action)
+    with supervisor.standards(board,prepared):
+        try:
+            scan(path,board,None if saved else plan)
+        except BaseException:
+            if path.exists():
+                state=json.loads(path.read_text())
+                if (not state.get("rollback_pending") and not state.get("active")
+                        and state.get("abort") and prepared[0]["profile"]=="stock"):
+                    sentinel.finish()
+            raise
+    sentinel.finish()
 
 
 if __name__=="__main__":

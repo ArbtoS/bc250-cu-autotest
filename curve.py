@@ -4,6 +4,7 @@ import re
 import tomllib
 from core import Stop, atomic
 
+DAILY_OFFSET = 50  # MHz unter der höchsten bestandenen Stufe, sofern über dem Starttakt
 STEP = 10  # mV je Absenkung
 DEPTH = 40  # mV maximale Absenkung gegenüber dem eigenen TT-Ausgangspunkt
 RESERVE = 10  # mV Abstand zum letzten bestandenen Suchpunkt
@@ -29,6 +30,30 @@ voltage = 900
 frequency = 2000
 voltage = 950
 """
+
+
+# TT-Standardstützpunkte (filippor, 5b3ee89), auf den unveränderten Kernelbereich
+# 1000–2000 MHz begrenzt. 1500 MHz nutzt den nächsthöheren Punkt bei 1600 MHz.
+STANDARD = ((1000,700),(1175,700),(1400,750),(1500,800),(1600,800),
+            (1700,850),(1850,900),(2000,950))
+
+
+def standard_curve(raw):
+    """Nur die Stützpunkte ersetzen. Timing und Temperaturschutz des Benutzers erhalten."""
+    text=raw.decode()
+    original=tomllib.loads(text)
+    points(raw)
+    prefix=re.split(r"(?m)^\s*\[\[safe-points\]\]\s*$",text)[0]
+    if prefix==text or any(set(p)!={"frequency","voltage"} for p in original.pop("safe-points")):
+        raise Stop("TT schema")
+    if tomllib.loads(prefix)!=original:
+        raise Stop("TT layout")
+    return (prefix.rstrip()+"\n"+"".join(
+        f"\n[[safe-points]]\nfrequency = {f}\nvoltage = {v}\n" for f,v in STANDARD)).encode()
+
+
+def reference_raw(hw):
+    return getattr(hw,"standard",hw.raw)
 
 
 def points(raw):
@@ -64,7 +89,7 @@ def render(raw, selected):
     lines=[prefix.rstrip()]
     for f in frequencies:
         v=selected.get(f,baseline(raw,f))
-        if not baseline(raw,f)-DEPTH<=v<=baseline(raw,f):
+        if not max(700,baseline(raw,f)-DEPTH)<=v<=baseline(raw,f)<=1129:
             raise Stop("mV")
         lines.append(f"[[safe-points]]\nfrequency = {f}\nvoltage = {v}")
     result=("\n\n".join(lines)+"\n").encode()
@@ -121,11 +146,29 @@ def probe(session, mhz, mv, phase, seconds, draft=None):
 def tune(session):
     """Von tiefen zu hohen Frequenzen suchen. Keine Erhöhung gegenüber dem Startprofil."""
     hw,data=session.hw,session.data
-    raw=hw.raw
-    top=data["best"]["mhz"]
+    raw=reference_raw(hw)
     low=min(session.plan["clocks"])
+    if hasattr(hw,"standard"):
+        hw.watch.cooldown()
+    peak=data.setdefault("peak_result",data["best"])
+    top=peak["mhz"]
+    # Den reduzierten Alltagstakt separat unter Last belegen, niemals nur interpolieren.
+    if top-low>=DAILY_OFFSET and session.plan.get("total"):
+        top-=DAILY_OFFSET
+        session.begin(dict(phase="daily-clock",mhz=top,extra=[],mask=hw.base))
+        hw.set(hw.base)
+        hw.check(hw.base)
+        hw.fixed_clock(top,baseline(raw,top))
+        ref=session.trial("reference",top,[])
+        if ref["status"]!="PASS":
+            raise Stop("daily reference")
+        daily=session.trial("soak",top,peak["extra"],ref["measurements"][0])
+        if daily["status"]!="PASS":
+            raise Stop("daily soak")
+        data["best"]=daily
+        session.save()
     # Bestehende Zwischenpunkte mitprüfen, damit die TT-Kurve monoton bleibt.
-    stages=sorted({f for f in session.plan["clocks"] if f<=top} |
+    stages=sorted({top} | {f for f in session.plan["clocks"] if f<=top} |
                   {f for f,v in points(raw) if low<=f<=top})
     previous=max(v for f,v in points(raw) if f<low)
     chosen={}
@@ -134,10 +177,11 @@ def tune(session):
         if not probe(session,f,start,"baseline",PROBE):
             raise Stop(f"baseline {f} MHz")
         last=start
-        for v in range(start-STEP,max(previous,start-DEPTH)-1,-STEP):
+        for v in range(start-STEP,max(700,previous,start-DEPTH)-1,-STEP):
             if not probe(session,f,v,"search",PROBE):
                 break
             last=v
+        data.setdefault("voltage_min",{})[str(f)]=last
         final=min(start,last+RESERVE)
         if not probe(session,f,final,"reserve",RECHECK):
             raise Stop(f"reserve {f} MHz")
@@ -146,6 +190,6 @@ def tune(session):
     if not probe(session,top,chosen[top],"dynamic",session.plan.get("seconds",DYNAMIC),draft):
         raise Stop("TT dynamic")
     data["curve"]=dict(points=chosen,sha256=hashlib.sha256(draft).hexdigest(),
-                       baseline=hashlib.sha256(raw).hexdigest())
+                       baseline=hashlib.sha256(hw.raw).hexdigest())
     atomic(session.path.with_suffix(".draft.toml"),draft)
     session.save()

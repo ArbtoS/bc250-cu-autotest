@@ -41,10 +41,10 @@ def verified(path, hw):
 def remember(session):
     """Kurze oder abgebrochene Läufe dürfen einen bestandenen Volltest nicht ersetzen."""
     data=session.data
-    if data["finished"] and data["plan"]["mode"] in ("full","undervolt") and data.get("best"):
+    if data["finished"] and not data["plan"].get("suite") and data["plan"]["mode"] in ("full","undervolt") and data.get("best"):
         save_json(session.path.with_suffix(".verified.json"),dict(
             version=VERSION, hardware=data["hardware"],best=data["best"],
-            clocks=data["plan"]["clocks"],accepted_hash=data.get("curve",{}).get("sha256")))
+            clocks=sorted(set(data["plan"]["clocks"])|{data["best"]["mhz"]}),accepted_hash=data.get("curve",{}).get("sha256")))
 
 
 def attach(plan,path,hw):
@@ -75,6 +75,57 @@ def latest(path,data):
     return json.loads(file.read_text("utf8")) if file.exists() else data.get("last_incident")
 
 
+def warmup(session):
+    """Eingangslast ohne alte Freigaben. Vor der Wiederverwendung einer Maske schrittweise aufbauen."""
+    board=session.hw
+    plan=session.plan
+    board.check_stock()
+    # Referenz und Stock-Dauerlast sind selbst der erste Prüfpunkt.
+    if plan["mode"]=="reference" or (plan["mode"]=="long" and not plan.get("source")):
+        board.clock(1500)
+        return
+    from curve import baseline
+    from core import SECONDS
+    source=plan.get("source")
+    if not source and session.data.get("scan_complete"):
+        source=session.data["best"]
+    steps=[(1500,[])]
+    if source:
+        extra=source["extra"]
+        steps.extend((1500,extra[:i+1]) for i in range(len(extra)))
+        steps.extend((f,extra) for f in plan["clocks"] if 1500<f<=source["mhz"])
+    session.data["entry_tests"]=[]
+    for f,extra in steps:
+        target=mask(board.base,extra)
+        seconds=SECONDS["full"] if extra or f!=1500 else REFERENCE_SECONDS
+        row=dict(phase="entry",extra=list(extra),mask=target,mhz=f,seconds=seconds,
+                 mv=baseline(board.standard,f),started=stamp(),status="SUSPECT")
+        session.begin(row)
+        try:
+            if f!=1500 or not extra:
+                board.clock(f)
+            if extra:
+                board.set(target)
+            else:
+                board.check_stock()
+            board.check(target)
+            result=board.test(row,seconds)
+            board.guard()
+            if result["errors"]:
+                raise Stop("entry verification")
+            row.update(status="PASS",measurement=result)
+        except BaseException as exc:
+            incident(session,row,exc)
+            raise
+        session.data["entry_tests"].append(row)
+        session.data["active"]=None
+        session.save()
+    if source:
+        board.set(board.base)
+        board.check(board.base)
+        board.clock(1500)
+
+
 def isolated(session,precheck=False):
     """Einzelne 24-CU-Prüfung ohne Umschaltung oder Dauerlast mit geprüfter Maske."""
     plan,hw,data=session.plan,session.hw,session.data
@@ -86,7 +137,7 @@ def isolated(session,precheck=False):
         return
     source=plan.get("source")
     from curve import points
-    mhz=source["mhz"] if source else points(hw.raw)[-1][0]
+    mhz=source["mhz"] if source else 1500
     target=source["mask"] if source else hw.base
     if not source and hw.original[:4]!=hw.base:
         raise Stop("24 CU / ./start.sh stock")
@@ -95,7 +146,7 @@ def isolated(session,precheck=False):
         return
     row=dict(key=key,phase=mode,mask=target,extra=source["extra"] if source else [],
              mhz=mhz,cu=source["cu"] if source else 24,started=stamp(),
-             seconds=REFERENCE_SECONDS if precheck else plan["seconds"],measurements=[],status="SUSPECT",unchanged=not source)
+             seconds=REFERENCE_SECONDS if precheck else plan["seconds"],measurements=[],status="SUSPECT",unchanged=False)
     session.begin(row)
     print(f"{mode} | {row['cu']} CU | {row['seconds']} s",flush=True)
     try:

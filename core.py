@@ -5,8 +5,9 @@ import os
 import time
 from pathlib import Path
 
-VERSION = "Beta 0.31"
-CLOCKS = [1500, 1700, 1850, 2000]
+VERSION = "Beta 0.4"
+CLOCKS = [1500, 1600, 1700, 1850, 2000]
+FAIL_LIMIT = 3  # aufeinanderfolgende Rechenfehler, dann keine weitere Kombination starten
 LIMITS = [90, 85]  # CPU und GPU Edge in °C
 # Mindestdauer der ALU-Last in Sekunden. Im Abschlusstest laufen beide Pipelines wiederholt.
 SECONDS = {"quick": 4, "full": 12, "single": 12}
@@ -74,6 +75,7 @@ class Session:
         self.plan = self.data["plan"]
         self.rows = self.data["results"]
         self.hw.checkpoint = self.save
+        self.failures = 0
 
     def save(self):
         atomic(self.path, json.dumps(self.data, indent=2, ensure_ascii=False).encode())
@@ -102,7 +104,7 @@ class Session:
                 self.data.setdefault("probes",{}).pop(active["key"],None)
             elif active["phase"]=="search":
                 self.data.setdefault("probes",{})[active["key"]]=active
-            elif active["extra"] and active["phase"] not in ("restore","long"):
+            elif active.get("key") and active["extra"] and active["phase"] not in ("restore","long"):
                 self.rows[active["key"]] = active
             self.data["active"] = None
             self.save()
@@ -125,8 +127,8 @@ class Session:
         eta = (remaining+1)*SECONDS[mode] + soak_left*(SOAK.get(mode,0)-SECONDS[mode])
         print(f"[{len(self.rows)+1}] {key} | {row['cu']} CU | ~{eta} s + Vulkan", flush=True)
         if self.plan.get("tune"):
-            from curve import baseline
-            row["mv"]=baseline(self.hw.raw,mhz)
+            from curve import baseline,reference_raw
+            row["mv"]=baseline(reference_raw(self.hw),mhz)
         self.begin(row)
         start = time.monotonic()
         switched = False
@@ -135,22 +137,19 @@ class Session:
             switched = True
             self.hw.set(target)
             self.hw.check(target)
-            for attempt in range(2):
-                result = self.hw.test(row, duration)
-                row["measurements"].append(result)
-                if result["errors"]:
-                    row["status"] = "FAIL" if attempt else "SUSPECT"
-                    row["reason"] = "verification"
-                    if attempt:
-                        break
-                    self.hw.guard()
-                    continue
-                if attempt:
-                    break
+            # Nach einem Rechenfehler die Maske sofort zurücknehmen, nie unter Last wiederholen.
+            result = self.hw.test(row, duration)
+            row["measurements"].append(result)
+            if result["errors"]:
+                row.update(status="FAIL", reason="verification")
+                self.failures+=1
+                if self.failures>=FAIL_LIMIT:
+                    raise Stop("repeated verification errors")
+            elif extra and not credible(ref, result, len(extra)):
+                row.update(status="SUSPECT", reason="throughput")
+            else:
                 row["status"] = "PASS"
-                if extra and not credible(ref, result, len(extra)):
-                    row.update(status="SUSPECT", reason="throughput")
-                break
+                self.failures=0
             self.hw.check(target)
             self.hw.guard()
         except BaseException as exc:
@@ -181,12 +180,14 @@ class Session:
         from safety import Watch
         if self.data["finished"]:
             raise Stop("finished")
-        watch=Watch(self.hw)
+        from contextlib import nullcontext
+        existing=getattr(self.hw,"watch",None)
+        watch=existing or Watch(self.hw)
         if "thermal" in self.data:
             self.data.setdefault("thermal_history",[]).append(self.data["thermal"])
         self.data["thermal"]=watch.stats
         try:
-            with watch:
+            with (nullcontext(watch) if existing else watch):
                 self.run_plan()
         except BaseException as exc:
             self.data["finished"]=False
@@ -221,6 +222,10 @@ class Session:
         self.data["entry"] = self.hw.original
         self.save()
         try:
+            # Auch bei Wiederaufnahme oder importierter Maske immer frisch bei 24 CU beginnen.
+            if hasattr(self.hw,"standard"):
+                from runs import warmup
+                warmup(self)
             if self.plan["mode"] in ("reference","long","undervolt"):
                 from runs import isolated
                 isolated(self)
@@ -247,11 +252,13 @@ class Session:
 
     def scan_clocks(self,clocks,candidates,single):
         """WGP-Stufen einmal prüfen und vor Beginn der Spannungssuche abschließen."""
-        if self.plan.get("total"):
+        if self.plan.get("total") and not hasattr(self.hw,"standard"):
             from runs import isolated
             isolated(self,precheck=True)
         for mhz in clocks:
             self.hw.guard()
+            if hasattr(self.hw,"standard") and mhz!=clocks[0]:
+                self.hw.watch.cooldown()
             if not self.plan.get("tune"):
                 self.begin(dict(phase="clock",extra=[],mhz=mhz))
                 self.hw.clock(mhz)
@@ -262,30 +269,57 @@ class Session:
             self.data["active"] = None
             self.save()
             if self.plan.get("tune"):
-                from curve import baseline
-                mv=baseline(self.hw.raw,mhz)
+                from curve import baseline,reference_raw
+                mv=baseline(reference_raw(self.hw),mhz)
                 self.begin(dict(phase="clock",extra=[],mhz=mhz,mv=mv,mask=self.hw.base))
                 self.hw.fixed_clock(mhz,mv)
                 self.data["active"]=None
                 self.save()
             ref = self.trial("reference", mhz, [])
             if ref["status"] != "PASS":
-                raise Stop("24 CU reference")
+                # Oberhalb der bestandenen Stufe keine weiteren Versuche zulassen.
+                best = self.data["best"]
+                if not best or best["mhz"] >= mhz:
+                    raise Stop("24 CU reference")
+                self.data["backoff"] = dict(failed=mhz, restored=best["mhz"])
+                if self.plan.get("tune"):
+                    self.hw.fixed_clock(best["mhz"],baseline(reference_raw(self.hw),best["mhz"]))
+                else:
+                    self.hw.clock(best["mhz"])
+                self.save()
+                break
             reference = ref["measurements"][0]
             # Nach hartem Abbruch kein automatischer Neuversuch mit höherem Takt.
             blocked = {n for r in self.rows.values()
                        if r.get("interrupted") or r["status"] in ("CRASH","TIMEOUT")
+                       or (r["phase"]=="single" and r["status"]!="PASS")
                        for n in r["extra"]}
             good = [n for n in candidates if n not in blocked and
                     self.trial("single", mhz, [n], reference)["status"] == "PASS"]
             if single:
                 continue
+            # Immer nur ein WGP hinzufügen. Eine unverträgliche Kombination wird
+            # auch dann übersprungen, wenn weitere Einheiten dazukommen.
+            accepted=[]
+            rejected=[]
+            for unit in good:
+                attempt=accepted+[unit]
+                if len(attempt)==1 or self.trial("group",mhz,attempt,reference)["status"]=="PASS":
+                    accepted=attempt
+                else:
+                    rejected.append(set(attempt))
+            good=accepted
             for count in range(len(good), -1, -1):
                 for subset in itertools.combinations(good, count):
+                    # Eine bereits fehlerhafte Kombination nicht noch einmal belasten.
+                    if any(bad.issubset(subset) for bad in rejected):
+                        continue
                     if self.trial("group", mhz, subset, reference)["status"] != "PASS":
+                        rejected.append(set(subset))
                         continue
                     final = self.trial("soak", mhz, subset, reference)
                     if final["status"] != "PASS":
+                        rejected.append(set(subset))
                         continue
                     # Der Gruppenwert allein könnte ein inaktives WGP verdecken.
                     # Jedes Mitglied muss auch gegenüber der Gruppe ohne dieses WGP beitragen.
@@ -301,6 +335,8 @@ class Session:
                                 break
                         if final["status"]!="PASS":
                             continue
+                    # Höhere Stufen dürfen nur bereits gemeinsam bestandene WGPs verwenden.
+                    candidates=list(subset)
                     best = self.data["best"]
                     if not best or (final["cu"], mhz) > (best["cu"], best["mhz"]):
                         self.data["best"] = final
@@ -355,7 +391,7 @@ class Demo:
 
     def test(self, row, duration):
         if row["phase"]=="search":
-            from curve import baseline
+            from curve import baseline,reference_raw
             return dict(errors=int(row["mv"]<=baseline(self.raw,row["mhz"])-30))
         extra = row["extra"]
         return dict(rate=120+10*len(extra), mad=0, errors=int({"0.0.3","0.0.4"} <= set(extra)))

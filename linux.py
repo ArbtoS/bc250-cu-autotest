@@ -19,7 +19,7 @@ from functools import reduce
 from operator import or_
 from pathlib import Path
 from core import atomic, Stop, VERSION, mask
-from curve import DEPTH, READBACK, baseline, points, render
+from curve import standard_curve, reference_raw, DEPTH, READBACK, baseline, points, render
 from safety import Watch
 from runs import stamp
 
@@ -165,7 +165,9 @@ def channels():
 def show_channels(cpu,gpu,limits):
     """Die tatsächlich gelesenen Pfade und getrennten Grenzen im Terminal zeigen."""
     for path,driver,label,limit in [(cpu,"k10temp","Tctl",limits[0]),(gpu,"amdgpu","edge",limits[1])]:
-        print(f"{driver}/{label}  {temperature(path,driver,label):.1f} °C  STOP >= {limit} °C  {path.resolve()}")
+        from safety import MARGINS
+        print(f"{driver}/{label}  {temperature(path,driver,label):.1f} °C  "
+              f"single {limit-MARGINS['single']} | mixed {limit-MARGINS['mixed']} | STOP {limit} °C  {path.resolve()}")
 
 
 def parse_registers(text):
@@ -227,13 +229,13 @@ class Board:
         if secure.read_bytes()[4:] != b"\x01" or read(GPU/"iommu_group/type") != "identity":
             raise Stop("Secure Boot / IOMMU identity")
         self.raw = CONFIG.read_bytes()
+        self.standard = standard_curve(self.raw)
         if not (GPU/"pp_od_clk_voltage").exists():
             raise Stop("TT pp_od_clk_voltage")
         for mhz in plan["clocks"]:
             if plan.get("mode") in ("reference","long"):
                 continue
-            if mhz<=maximum(self.raw) or not plan.get("tune"):
-                profile(self.raw.decode(), mhz)
+            profile(self.standard.decode(), mhz)
         if str(CONFIG) not in run("systemctl","show",TT,"-p","ExecStart","--value"):
             raise Stop("TT ExecStart")
         self.cpu_path,self.gpu_path=channels()
@@ -294,13 +296,13 @@ class Board:
 
     def clock(self, mhz):
         """systemd bindet die Testdatei ausschließlich im Mount-Namespace von TT ein."""
-        self.dynamic(profile(self.raw.decode(),mhz))
+        self.dynamic(profile(reference_raw(self).decode(),mhz))
 
     def fixed_clock(self,mhz,mv):
         """TT gezielt anhalten. Nur die vom TT-Treiber verwendete GPU-Schnittstelle schreiben."""
         self.guard()
-        reference=baseline(self.raw,mhz)
-        if not self.watch or not self.plan.get("tune") or not reference-DEPTH<=mv<=reference:
+        reference=baseline(reference_raw(self),mhz)
+        if not self.watch or not self.plan.get("tune") or not max(700,reference-DEPTH)<=mv<=reference<=1129:
             raise Stop("fixed clock")
         self.changed=True
         atomic(FIXED,f"{mhz} {mv}\n".encode())
@@ -345,11 +347,14 @@ class Board:
             self.bridge("restore", self.original)
             if self.snapshot()[1]!=self.original:
                 raise Stop("rollback readback")
+            self.dirty=False
         finally:
             if self.changed:
                 reset_clock()
                 if CONFIG.read_bytes()!=self.raw:
                     raise Stop("TOML")
+                self.fixed=None
+                self.changed=False
 
     def temperatures(self):
         """Separater Lesepfad, damit ein Governorwechsel die Temperaturprüfung nicht unterbricht."""
@@ -394,6 +399,8 @@ class Board:
         text = run("journalctl","-k","-b","--after-cursor="+cursor,"--no-pager","-o","cat")
         bad = [x for x in text.splitlines() if re.search(
             r"(amdgpu|drm|ring |GPU|AMD-Vi).*(reset|timed? ?out|fault|hang|error|failed|ras:|lockup)",x,re.I)]
+        bad.extend(x for x in text.splitlines() if re.search(
+            r"Hardware Error|Machine Check Exception|MCE:.*(error|bank)|EDAC.*(CE |UE )",x,re.I))
         if bad:
             row["kernel"] = bad
             raise Stop("CRASH" if any("reset" in x.lower() for x in bad) else "SUSPECT kernel")
@@ -481,6 +488,8 @@ class Board:
             deviations.append(result["mad"])
             errors+=result["errors"]
             for name in list(SOURCES)[1:]:
+                if errors:
+                    break
                 # Der Cache bleibt root-exklusiv. Nur geprüfte Skriptbytes an Bash übergeben.
                 args=["bash","-c",source(name).read_text(),"verify"]
                 if "compute" in name:
@@ -522,13 +531,14 @@ def install(board,target):
     if UNIT.exists() or UNIT.is_symlink() or MARK.exists():
         raise Stop(str(UNIT))
     board.guard()
-    atomic(COPY,Path("bridge.sh").read_bytes())
+    from sentinel import command
+    cmd=command("boot",board.plan["limits"],target,board.info["toml"])
     # Die Sperre muss vor dem ersten Schreibzugriff den Datenträger erreicht haben.
     content=f"""# BC250-CU-AUTOTEST
 [Unit]
 Description=BC250 verified routing
 After={TT}.service
-Requires={TT}.service
+Wants={TT}.service
 ConditionPathExists=!{MARK}
 ConditionKernelVersion={platform.release()}
 [Service]
@@ -536,9 +546,7 @@ Type=exec
 TimeoutStartSec=90
 ExecStartPre=/usr/bin/grep -qx 0x13fe {GPU}/device
 ExecStartPre=/usr/bin/bash -c 'echo "{board.info["toml"]}  {CONFIG}" | sha256sum -c -'
-ExecStartPre=/usr/bin/touch {MARK}
-ExecStartPre=/usr/bin/sync -f {ROOT}
-ExecStart=/usr/bin/bash -ec '/usr/bin/bash {COPY} {board.manager} set {" ".join(map(str,target))} && /usr/bin/sleep 120 && /usr/bin/rm {MARK}'
+ExecStart={' '.join(cmd)}
 [Install]
 WantedBy=multi-user.target
 """
@@ -584,7 +592,7 @@ def validated_draft(board,data,path):
         row=data["probes"][key]
         if row["status"]!="PASS" or row["mask"]!=best["mask"] or row["measurements"][0]["errors"]:
             raise Stop(key)
-    draft=render(board.raw,chosen)
+    draft=render(reference_raw(board),chosen)
     if path.with_suffix(".draft.toml").read_bytes()!=draft or hashlib.sha256(draft).hexdigest()!=curve["sha256"]:
         raise Stop("TT draft SHA256")
     return draft

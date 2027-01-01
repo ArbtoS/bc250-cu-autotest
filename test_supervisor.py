@@ -1,0 +1,301 @@
+"""Fehlerpfade der Beta 0.4 mit simulierten Registern, CPUFreq-Dateien und Diensten."""
+from contextlib import redirect_stdout
+from pathlib import Path
+import io
+import json
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import cpucap
+import curve
+import linux
+import main
+import processor as cpu
+import safety
+import sentinel
+import supervisor
+from core import Demo, Session, Stop
+from test_curve import Sensors
+
+
+class Checks(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.folder=Path(self.enterContext(tempfile.TemporaryDirectory(dir=".")))
+        self.path=self.folder/"state.json"
+
+    def test_temperature_and_trend(self):
+        sensor=Sensors()
+        w=safety.Watch(sensor)
+        w.phase("single")
+        sensor.gpu=75
+        with self.assertRaisesRegex(Stop,"reserve single gpu"):
+            w.poll()
+        w.phase("mixed")
+        w.poll()
+        sensor.cpu=85
+        with self.assertRaisesRegex(Stop,"reserve mixed cpu"):
+            w.poll()
+        for key in ("cpu","gpu"):
+            t=safety.Trend()
+            with self.assertRaisesRegex(Stop,"trend "+key):
+                for i in range(5):
+                    sample=dict(cpu=51,gpu=45)
+                    sample[key]=72+i
+                    t.observe(i/2,sample,[80,80])
+
+    def test_cooldown_needs_both(self):
+        sensor=Sensors()
+        w=safety.Watch(sensor)
+        w.phase("single")
+        sensor.gpu=70
+        with patch("safety.COOL_HOLD",0),patch("safety.COOL_TIMEOUT",0.01),patch("safety.INTERVAL",0.001):
+            with self.assertRaisesRegex(Stop,"cooldown"):
+                w.cooldown()
+            sensor.gpu=69
+            w.cooldown()
+
+    def test_cpu_thermal_floor(self):
+        attempts=[]
+        def warm(f,s,phase,duration):
+            attempts.append(f)
+            raise cpu.Warm()
+        with self.assertRaises(cpu.Warm):
+            cpu.search(dict(scale=0),False,warm,lambda f:f-100)
+        self.assertEqual(attempts,[3500,3400,3300,3200])
+        with self.assertRaisesRegex(Stop,"floor"):
+            cpu.search(dict(scale=0),False,warm,lambda f:3100)
+
+    def test_cpu_thermal_fallback_disables_oc(self):
+        def probe(f,s,phase,duration):
+            if f==3500:
+                raise cpu.Warm()
+            self.assertLessEqual(f,3400)
+            return dict(mhz=f,scale=s,vid=1150+s*5)
+        result=cpu.search(dict(scale=0),True,probe,lambda f:f-100)
+        self.assertEqual(result["daily"]["mhz"],3400)
+
+    def test_fault_never_retries(self):
+        lower=Mock()
+        with self.assertRaises(Stop):
+            cpu.search(dict(scale=0),True,Mock(side_effect=Stop("MCE")),lower)
+        lower.assert_not_called()
+
+    def test_cpufreq_bounds_and_restore(self):
+        self.enterContext(patch("cpucap.ROOT",self.folder))
+        self.enterContext(patch("cpucap.os.cpu_count",return_value=2))
+        cap=cpucap.Cap()
+        self.assertFalse(cap.supported(3300))
+        for i in range(2):
+            folder=self.folder/f"policy{i}"
+            folder.mkdir()
+            (folder/"scaling_max_freq").write_text("3500000")
+            (folder/"scaling_min_freq").write_text("1000000")
+            (folder/"affected_cpus").write_text(str(i))
+        with self.assertRaises(Stop):
+            cap.set(3100)
+        cap.set(3400)
+        cap.set(3200)
+        self.assertEqual((folder/"scaling_max_freq").read_text(),"3200000")
+        cap.restore()
+        self.assertEqual((folder/"scaling_max_freq").read_text(),"3500000")
+        (folder/"scaling_available_frequencies").write_text("3500000 3000000")
+        self.assertFalse(cap.supported(3200))
+
+    def test_clocks_follow_uv(self):
+        steps=[]
+        def probe(f,s,phase,duration):
+            steps.append((phase,f,s))
+            if f==3600:
+                return None
+            return dict(mhz=f,scale=s,vid=1180+s*5+(f-3500)//2)
+        r=cpu.search(dict(scale=0),True,probe)
+        self.assertEqual(steps[0],("reference",3500,0))
+        self.assertLess(steps.index(("reserve",3500,-16)),steps.index(("oc",3525,-16)))
+        self.assertEqual((r["peak"]["mhz"],r["daily"]["mhz"]),(3575,3550))
+
+    def test_no_boost_before_uv(self):
+        smu=Mock()
+        smu.q3_0x43_get_core_freq.return_value=3500
+        smu.q3_0x36_get_current_cpu_voltage.return_value=1100
+        c=cpu.Processor(Mock(),dict(scale=-9,profile="known"),smu)
+        with self.assertRaises(Stop):
+            c.change(dict(mhz=3600,scale=0))
+        self.assertFalse(smu.mock_calls)
+        c.change(dict(mhz=3525,scale=-16))
+        c.restore()
+        writes=[(a[0],a[1][0]) for a in smu.mock_calls if "boost" in a[0] or "scale" in a[0]]
+        self.assertEqual([v for _,v in writes],[3500,-16,3525,3500,-9])
+
+    def test_daily_curve(self):
+        board=Sensors()
+        board.plan.update(total=True,clocks=[1500,1700],seconds=900)
+        session=Session(self.path,board,board.plan)
+        session.execute()
+        data=json.loads(self.path.read_text())
+        self.assertEqual(data["peak_result"]["mhz"],1700)
+        self.assertEqual(data["best"]["mhz"],1650)
+        self.assertIn("dynamic/1650/840",data["probes"])
+        linux.validated_draft(board,data,self.path)
+
+    def test_clock_backoff(self):
+        board=Demo()
+        def faulty(row,duration):
+            if row["mhz"]==1700:
+                return dict(errors=1)
+            return Demo.test(board,row,duration)
+        session=Session(self.path,board,dict(mode="full",clocks=[1500,1700,1850],limits=[90,85]))
+        with patch.object(board,"test",side_effect=faulty):
+            session.execute()
+        self.assertEqual(session.data["backoff"]["restored"],1500)
+        self.assertFalse(any(k.startswith("1850/") for k in session.rows))
+        self.assertEqual(len(session.rows["1700/reference/"]["measurements"]),1)
+
+    def test_profile_safety(self):
+        raw=curve.SIM_CONFIG.replace(b"voltage = 800",b"voltage = 720")
+        self.assertEqual(curve.baseline(curve.standard_curve(raw),1500),800)
+        self.assertEqual(curve.baseline(raw,1500),720)
+        with self.assertRaises(Stop):
+            curve.render(curve.SIM_CONFIG,{500:690})
+
+    def test_crash_latch(self):
+        with patch("sentinel.PENDING",self.folder/"pending"),patch("sentinel.FAULT",self.folder/"fault"):
+            sentinel.begin("suite")
+            with self.assertRaises(Stop):
+                sentinel.begin("suite")
+            sentinel.finish()
+            sentinel.block("reset")
+            with self.assertRaises(Stop):
+                sentinel.begin("suite")
+
+    def test_curve_rollback_rejects_manual_change(self):
+        file=self.folder/"config"
+        file.write_bytes(b"manual")
+        with patch("linux.CONFIG",file),patch("linux.write_config") as write,self.assertRaises(Stop):
+            sentinel.rollback_curve("old")
+        write.assert_not_called()
+
+    def test_suite_order_and_restore(self):
+        board=Sensors()
+        board.current=board.original.copy()
+        board.standard=curve.standard_curve(board.raw)
+        board.plan.update(total=True,clocks=[1500,1700],seconds=900,suite=True)
+        board.watch=safety.Watch(board)
+        board.watch.phase("single")
+        board.watch.cooldown=Mock()
+        base=dict(scale=-9,mhz=3500,profile="known")
+        chip=Mock()
+        steps=[]
+        def load(row,seconds):
+            steps.append(row["phase"])
+            self.assertEqual(row["mhz"],3500)
+            return 1180+row["scale"]*5
+        chip.load.side_effect=load
+        def gpu():
+            self.assertEqual(steps[-1],"daily")
+            steps.append("gpu")
+            main.scan(self.path,board,board.plan)
+        with patch("processor.origin",return_value=base):
+            supervisor.run_cpu(board,"suite",self.path,(base,None),gpu,chip)
+        result=json.loads((self.folder/"processor.json").read_text())
+        self.assertEqual(result["status"],"PASS")
+        self.assertIn("mixed",result)
+        self.assertEqual(supervisor.validated_live(board,self.path,base),result)
+        self.path.write_bytes(self.path.read_bytes()+b" ")
+        with self.assertRaisesRegex(Stop,"GPU report"):
+            supervisor.validated_live(board,self.path,base)
+        self.assertEqual(steps[-2:],["gpu","daily"])
+        self.assertEqual(steps[0],"reference")
+        self.assertEqual(result["steps"][0]["scale"],0)
+        self.assertFalse(self.path.with_suffix(".verified.json").exists())
+        chip.restore.assert_called_once()
+        self.assertEqual(board.current,board.original)
+
+    def test_hot_cpu_kills_only_cpu_search(self):
+        sensor=Sensors()
+        w=safety.Watch(sensor)
+        w.phase("single")
+        w.cpu_process=Mock(pid=77)
+        w.cpu_process.poll.return_value=None
+        sensor.cpu=78
+        with patch("safety.os.killpg",create=True) as kill,patch("safety.signal.SIGKILL",9,create=True):
+            w.poll()
+            kill.assert_called_once_with(77,9)
+            self.assertTrue(w.cpu_warm.is_set())
+            sensor.gpu=76
+            with self.assertRaisesRegex(Stop,"reserve single gpu"):
+                w.poll()
+
+    def test_mixed_failure_blocks_approval(self):
+        board=Sensors()
+        board.current=board.original.copy()
+        board.standard=curve.standard_curve(board.raw)
+        board.plan.update(total=True,clocks=[1500],seconds=900,suite=True)
+        base=dict(scale=-9,mhz=3500,profile="known")
+        smu=Mock()
+        smu.q3_0x43_get_core_freq.return_value=3500
+        smu.q3_0x36_get_current_cpu_voltage.return_value=1100
+        prepared=(base,Mock(return_value=smu))
+        def load(row,seconds):
+            return 1180+row["scale"]*5
+        with patch("processor.origin",return_value=base),patch("safety.Watch.cooldown"), \
+                patch("supervisor.mixed",side_effect=Stop("mixed error")), \
+                patch("processor.Processor.load",side_effect=load),self.assertRaisesRegex(Stop,"mixed error"):
+            with supervisor.standards(board,prepared) as chip:
+                supervisor.run_cpu(board,"suite",self.path,prepared,
+                                   lambda:main.scan(self.path,board,board.plan),chip)
+        smu.q3_0x50_scale_f_vid_curve.assert_called_with(-9)
+        smu.close.assert_called_once()
+        self.assertEqual(json.loads((self.folder/"processor.json").read_text())["status"],"STOP")
+        self.assertEqual(board.current,board.original)
+
+    def test_monitor_fault_restores_live_mask(self):
+        import hashlib
+        board=Mock()
+        board.dirty=True
+        board.plan=dict(limits=[90,85])
+        board.temperatures.return_value=dict(cpu=50,gpu=45)
+        board.journal.side_effect=Stop("CRASH")
+        config=self.folder/"config"
+        config.write_bytes(b"initial")
+        cpu_sensor=self.folder/"cpu"
+        gpu_sensor=self.folder/"gpu"
+        with patch("linux.Board",return_value=board),patch("linux.CONFIG",config), \
+                patch("linux.channels",return_value=(cpu_sensor,gpu_sensor)), \
+                patch("linux.ROOT",self.folder),patch("sentinel.signal.signal"), \
+                patch("sentinel.FAULT",self.folder/"fault"),patch("sentinel.CHECK",0.001), \
+                self.assertRaisesRegex(Stop,"CRASH"):
+            sentinel.monitor("live",hashlib.sha256(b"initial").hexdigest(),[90,85],[15,7,7,7])
+        board.restore.assert_called_once()
+        self.assertTrue((self.folder/"fault").exists())
+        self.assertTrue((self.folder/"live-pending").exists())
+
+    def test_monitor_no_reapply_on_unclean_boot(self):
+        (self.folder/"boot-pending").write_text("interrupted")
+        with patch("linux.ROOT",self.folder),patch("linux.Board") as board, \
+                patch("sentinel.FAULT",self.folder/"fault"),patch("sentinel.signal.signal"), \
+                self.assertRaisesRegex(Stop,"unclean"):
+            sentinel.monitor("boot","test",[90,85],[15,7,7,7])
+        board.assert_not_called()
+
+    def test_repeated_errors_abort(self):
+        board=Demo()
+        def faulty(row,duration):
+            if row["phase"]=="single":
+                return dict(errors=1)
+            return Demo.test(board,row,duration)
+        session=Session(self.path,board,dict(mode="quick",clocks=[1500],limits=[90,85]))
+        with patch.object(board,"test",side_effect=faulty),self.assertRaisesRegex(Stop,"repeated"):
+            session.execute()
+        self.assertFalse(session.data["finished"])
+        self.assertEqual(board.current,board.base)
+
+    def test_unconfirmed_boost_never_raises_voltage(self):
+        smu=Mock()
+        smu.q3_0x43_get_core_freq.return_value=3600
+        chip=cpu.Processor(Mock(),dict(scale=0,profile="stock"),smu)
+        chip.dirty=True
+        with self.assertRaisesRegex(Stop,"rollback MHz"):
+            chip.restore()
+        smu.q3_0x50_scale_f_vid_curve.assert_not_called()

@@ -217,12 +217,14 @@ class CurveTests(unittest.TestCase):
             board.sample.assert_called_once()
 
     def test_boot_dependencies(self):
-        board=Mock(info={"toml":"test"},manager="manager")
+        board=Mock(info={"toml":"test"},manager="manager",plan={"limits":[90,85]})
         unit=self.folder/"test.service"
-        with patch("linux.UNIT",unit),patch("linux.MARK",self.folder/"mark"),patch("linux.COPY",self.folder/"bridge"),patch("linux.run"):
+        with patch("sentinel.WATCH_DIR",self.folder/"monitor"),patch("linux.UNIT",unit),patch("linux.MARK",self.folder/"mark"),patch("linux.COPY",self.folder/"bridge"),patch("linux.run"):
             linux.install(board,[7]*4)
         deps=[line for line in unit.read_text().splitlines() if line.startswith(("Requires=","Requisite=","After=","Wants="))]
-        self.assertEqual(deps,["After="+linux.TT+".service","Requires="+linux.TT+".service"])
+        self.assertEqual(deps,["After="+linux.TT+".service","Wants="+linux.TT+".service"])
+        self.assertIn("sentinel.py boot",unit.read_text())
+        self.assertNotIn("sleep 120",unit.read_text())
 
     def test_controller_conflict(self):
         board=linux.Board.__new__(linux.Board)

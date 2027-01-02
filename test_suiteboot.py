@@ -230,7 +230,7 @@ class BootTests(unittest.TestCase):
             boot.unit_text("x.service\nExecStart=unsafe")
 
     def test_menu(self):
-        self.assertEqual(list(main.ACTIONS)[26:],["suite-install","suite-remove"])
-        for action in list(main.ACTIONS)[26:]:
+        self.assertEqual(list(main.ACTIONS)[26:28],["suite-install","suite-remove"])
+        for action in list(main.ACTIONS)[26:28]:
             with patch("sys.argv",["main.py",action,"--dry-run"]),self.assertRaises(Stop):
                 main.main()

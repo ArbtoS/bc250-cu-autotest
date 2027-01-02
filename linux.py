@@ -244,6 +244,15 @@ class Board:
                          manager=UP, probes=VERIFY)
         if not testing:
             return
+        if plan.get("mode"):
+            import bounds
+            values=bounds.read()
+            if ("bounds" in plan and plan["bounds"]!=values
+                    or max(plan["clocks"])>values["gpu_mhz"]
+                    or plan["limits"][0]>values["cpu_temp"] or plan["limits"][1]>values["gpu_temp"]):
+                raise Stop("29 / profile mismatch")
+            self.info["bounds"]=values
+            plan["bounds"]=values
         if self.boot or active(SERVICE) or UNIT.exists() or UNIT.is_symlink():
             raise Stop("Boot persistence / systemctl status "+SERVICE+" bc250-cu-autotest "+str(self.boot))
         if OVERRIDE.exists() or TEMP.exists() or FIXED.exists():
@@ -306,6 +315,8 @@ class Board:
             raise Stop("24 CU / SPI")
 
     def set(self, target):
+        if 2*sum(v.bit_count() for v in target[:4])>self.plan.get("bounds",{}).get("cu",40):
+            raise Stop("CU / 29")
         if self.watch:
             self.watch.check()
         self.before = self.cursor()
@@ -336,6 +347,10 @@ class Board:
             fault=self.gpu/"in0_fault"
             if fault.exists() and read(fault)!="0":
                 raise Stop("VDDGFX fault")
+            # Während des Profilwechsels kann noch der Eingangstakt anliegen.
+            # Danach gilt auch für Messwerte die gespeicherte Taktgrenze.
+            if not table[1] and freq>self.plan.get("bounds",{}).get("gpu_mhz",MAX_GPU):
+                raise Stop(f"GPU MHz {freq} / 29")
             checked_voltage(freq,mv,*table)
         return freq,mv
 
@@ -364,7 +379,9 @@ class Board:
         """TT gezielt anhalten. Nur die vom TT-Treiber verwendete GPU-Schnittstelle schreiben."""
         self.guard()
         reference=baseline(reference_raw(self),mhz)
-        if not self.watch or not self.plan.get("tune") or not max(700,reference-DEPTH)<=mv<=reference<=1129:
+        limits=self.plan.get("bounds",{})
+        if (not self.watch or not self.plan.get("tune") or mhz>limits.get("gpu_mhz",MAX_GPU)
+                or not max(700,reference-limits.get("gpu_uv",DEPTH))<=mv<=reference<=1129):
             raise Stop("fixed clock")
         self.transition([(mhz,mv)])
         self.changed=True
@@ -392,6 +409,8 @@ class Board:
         if CONFIG.read_bytes()!=self.raw:
             raise Stop("TT configuration changed")
         table=points(raw)
+        if max(f for f,v in table)>self.plan.get("bounds",{}).get("gpu_mhz",MAX_GPU):
+            raise Stop("GPU MHz / 29")
         self.transition(table)
         self.changed=True
         atomic(TEMP,raw)
@@ -460,6 +479,8 @@ class Board:
         return dict(**temps,mhz=freq,mv=mv,watts=value("power1_average",1e6))
 
     def guard(self):
+        if getattr(self,"cpu_cap",None):
+            self.cpu_cap.check()
         if self.watch:
             self.watch.check()
         expected="inactive" if self.fixed else "active"
@@ -708,7 +729,7 @@ def uninstall():
         run("systemctl","disable","--now",UNIT.name)
         UNIT.unlink()
         run("systemctl","daemon-reload")
-    MARK.unlink(missing_ok=True)
+    # Ein verwaister Startmarker bleibt bis zur Quittierung unter 26 erhalten.
     COPY.unlink(missing_ok=True)
     print("OK",UNIT)
 
@@ -724,6 +745,10 @@ def validated_draft(board,data,path):
         raise Stop("TT draft / hardware")
     chosen={int(f):v for f,v in curve["points"].items()}
     top=max(chosen)
+    limits=board.info.get("bounds",{})
+    if (best.get("cu",24)>limits.get("cu",40) or top>limits.get("gpu_mhz",MAX_GPU)
+            or any(baseline(reference_raw(board),f)-v>limits.get("gpu_uv",DEPTH) for f,v in chosen.items())):
+        raise Stop("TT / 29")
     if top>MAX_GPU or top!=best["mhz"]:
         raise Stop("MHz")
     keys=[f"reserve/{f}/{v}" for f,v in chosen.items()]+[f"dynamic/{top}/{chosen[top]}"]
@@ -801,16 +826,23 @@ def replace_curve(board,draft,remember=False,handover=None,prepare=None,undo=Fal
         board.guard()
         if remember:
             atomic(ROOT/"previous.json",json.dumps(record).encode())
+        if undo and prepare:
+            # Ab dem Stopp des alten Wächters muss auch ein Abbruch vor dem
+            # Schreiben die gesicherte Originalkurve wiederherstellen.
+            board.transition(points(draft))
+            changed=True
         if prepare:
             prepare()
         watch.check()
+        if CONFIG.read_bytes()!=board.raw:
+            raise Stop("TT config changed")
         if handover:
             board.transition(points(draft))
             watch.check()
         changed=True
         write_config(draft)
         run("systemctl","restart",TT)
-        if handover:
+        if handover or (undo and prepare):
             board.monitor_tt(draft)
         time.sleep(2)
         board.guard()

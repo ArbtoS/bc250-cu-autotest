@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+import bounds
 import runs
 import supervisor
 from core import MAX_GPU, CLOCKS, LIMITS, NAMES, VERSION, Demo, Session, Stop, atomic, hidden, mask
@@ -41,7 +42,10 @@ ACTIONS = {
     "cpu-live": ("Geprüftes Profil bis Strg+C verwenden", "Use verified profile until Ctrl+C"),
     "unlock": ("Absturzsperre prüfen und quittieren", "Review and acknowledge crash lock"),
     "suite-install": ("Gesamtprofil beim Systemstart anwenden", "Apply combined profile at boot"),
-    "suite-remove": ("Gesamtprofil stoppen und Autostart entfernen", "Stop combined profile and remove startup service")}
+    "suite-remove": ("Gesamtprofil stoppen und Autostart entfernen", "Stop combined profile and remove startup service"),
+    "limits": ("Obergrenzen einstellen", "Set test limits"),
+    "limits-reset": ("Obergrenzen auf Standard zurücksetzen", "Restore default limits"),
+    "reset-all": ("Tuning zurücknehmen und Autostart entfernen", "Undo tuning and remove startup services")}
 
 
 def tr(de,en):
@@ -158,7 +162,12 @@ def plan_for(args):
     minimum=runs.DEFAULT_MINUTES if combined else 1
     if not minimum<=minutes<=runs.MAX_MINUTES:
         raise Stop(f"--minutes {minimum}..{runs.MAX_MINUTES}")
-    clocks = args.clocks or (CLOCKS if args.action in ("full","all","tune") else CLOCKS[:1])
+    values=bounds.read()
+    top=values["gpu_mhz"]
+    stages=[f for f in CLOCKS if f<top]+[top]
+    clocks = args.clocks or (stages if args.action in ("full","all","tune") else CLOCKS[:1])
+    if max(clocks)>top or (args.action=="single" and values["cu"]==24):
+        raise Stop("MHz / CU / 29")
     if (not clocks or clocks!=sorted(set(clocks)) or clocks[0]!=1500
             or clocks[-1]>MAX_GPU or not 1<=args.cpu<=90 or not 1<=args.gpu<=85):
         raise Stop("MHz 1500 … 2000 / CPU 1–90 / GPU 1–85")
@@ -168,12 +177,15 @@ def plan_for(args):
         if single not in NAMES:
             raise Stop("SE.SH.WGP")
     total=args.action in ("all","tune")
-    return dict(mode="full" if total else args.action,clocks=clocks,limits=[args.cpu,args.gpu],
+    return dict(mode="full" if total else args.action,clocks=clocks,bounds=values,
+                limits=[min(args.cpu,values["cpu_temp"]),min(args.gpu,values["gpu_temp"])],
                 single=single,tune=combined,total=total,use_best=args.best or args.action=="undervolt",
                 seconds=runs.REFERENCE_SECONDS if args.action=="reference" else minutes*60)
 
 
 def scan(path, hw, plan):
+    if hw.info.get('simulation'):
+        hw.info=dict(hw.info,bounds=bounds.read())
     if plan and plan.get("use_best") and not plan.get("source"):
         runs.attach(plan,path,hw)
     if plan and path.exists():
@@ -262,6 +274,60 @@ def menu(args):
             print("STOP", error, file=sys.stderr)
 
 
+def undo_tt(hw,sentinel,board,original):
+    """Erst unter lokalem Schutz den alten Wächter ablösen, dann die Kurve zurückstellen."""
+    own_lock=not sentinel.PENDING.exists() and not sentinel.FAULT.exists()
+    if own_lock:
+        sentinel.begin("undo-curve")
+    try:
+        hw.replace_curve(board,original,undo=True,prepare=sentinel.stop_curve_watch)
+        import baseline
+        if baseline.active_tt()!=original or hw.CONFIG.read_bytes()!=original:
+            raise Stop("TT / 19")
+        sentinel.remove_curve_watch()
+    except BaseException:
+        sentinel.block("TT undo failed")
+        raise
+    if own_lock:
+        sentinel.finish()
+
+
+def reset_all(hw,sentinel,suiteboot):
+    """Nach dem Stopp des Gesamtdienstes unter exklusiver Sperre zurückstellen."""
+    for unit in (hw.UNIT,sentinel.CURVE_UNIT,sentinel.RECOVERY_UNIT):
+        if unit.is_symlink() or (unit.exists() and not hw.read(unit).startswith("# BC250-CU-AUTOTEST")):
+            raise Stop(str(unit))
+    if hw.active(sentinel.LIVE):
+        hw.run("systemctl","stop",sentinel.LIVE)
+    if hw.UNIT.exists():
+        hw.uninstall()
+    if hw.active(hw.UNIT.stem) or hw.active(sentinel.LIVE) or hw.active(suiteboot.UNIT.stem):
+        raise Stop("systemd / 28 / 18 / 16")
+    if any(p.exists() for p in (hw.OVERRIDE,hw.TEMP,hw.FIXED)):
+        hw.reset_clock()
+    board=hw.Board(dict(limits=LIMITS),False)
+    if board.boot or hw.active(hw.SERVICE):
+        raise Stop("WGP / "+hw.SERVICE)
+    hw.apply(board,board.base)
+    if sentinel.CURVE_UNIT.exists() or sentinel.RECOVERY_UNIT.exists():
+        board=hw.Board(dict(clocks=[],limits=LIMITS))
+        # Der Wächter kann die ursprüngliche Kurve bereits wiederhergestellt haben.
+        record=json.loads((hw.ROOT/"previous.json").read_text())
+        if board.info["toml"]!=record["before"]:
+            undo_tt(hw,sentinel,board,hw.previous_curve(board))
+        else:
+            import baseline
+            if baseline.active_tt()!=board.raw or hw.CONFIG.read_bytes()!=board.raw:
+                raise Stop("TT / 19")
+            sentinel.remove_curve_watch()
+    board.check(board.base)
+    if hw.MARK.exists() or (hw.ROOT/"live-pending").exists() or (hw.ROOT/"curve-pending").exists():
+        raise Stop("9 / 26")
+    suiteboot.removed()
+    print(tr("24 CU bestätigt. Die Obergrenzen bleiben gespeichert.",
+             "24 CU confirmed. Saved limits are unchanged."))
+
+
 def main():
     global DE
     parser=argparse.ArgumentParser()
@@ -292,7 +358,7 @@ def main():
         raise Stop("CPU / fixed plan")
     if args.action=="resume" and (args.minutes is not None or args.best or args.clocks):
         raise Stop(tr("Fortsetzung verwendet den gespeicherten Testplan.","Resume uses the saved test plan."))
-    if args.dry_run and args.action in ("sensors","check","unlock","suite-install","suite-remove"):
+    if args.dry_run and args.action in ("sensors","check","unlock","suite-install","suite-remove","limits","limits-reset","reset-all"):
         raise Stop("--dry-run quick | full | tune")
     if args.dry_run or args.action=="demo":
         print("*** SIMULATION ***")
@@ -343,7 +409,10 @@ def main():
     os.umask(0o077)
     hw.ROOT.mkdir(mode=0o700,exist_ok=True)
     import suiteboot
-    if args.action=="suite-remove":
+    if args.action in ("suite-remove","reset-all"):
+        if args.action=="reset-all":
+            print(tr("24 CU wiederherstellen und eigene Startprofile und TT-Änderungen entfernen. Grenzen und Sperren bleiben erhalten.",
+                     "Restore 24 CU and remove our startup profiles and TT changes. Limits and locks are kept."))
         confirm(args.action)
         suiteboot.disable()
     # Während der Dienst die Schreibsperre hält, bleiben atomare Berichte lesbar.
@@ -368,6 +437,15 @@ def main():
     path=hw.ROOT/"state.json"
     import sentinel
     action=args.action
+    if action=="reset-all":
+        reset_all(hw,sentinel,suiteboot)
+        return
+    if action in ("limits","limits-reset"):
+        if (hw.UNIT.exists() or hw.UNIT.is_symlink() or hw.active(sentinel.LIVE)
+                or sentinel.CURVE_UNIT.exists() or sentinel.RECOVERY_UNIT.exists()):
+            raise Stop(tr("Beende zuerst das aktive Profil mit 31.","Stop the active profile with 31 first."))
+        bounds.configure(action=="limits-reset",tr)
+        return
     if action in ("last","report","unlock"):
         for name in ("boot","curve","suite"):
             proof=hw.ROOT/(name+"-check.json")
@@ -426,7 +504,8 @@ def main():
         return
     if action not in ("stock","undo-curve","report","last","check"):
         if (sentinel.FAULT.exists() or sentinel.PENDING.exists() or hw.MARK.exists()
-                or (hw.ROOT/"live-pending").exists()):
+                or (hw.ROOT/"live-pending").exists()
+                or ((hw.ROOT/"curve-pending").exists() and not hw.active(sentinel.CURVE_UNIT.stem))):
             raise Stop("9 / 26")
         if sentinel.CURVE_UNIT.exists() and action not in ("apply","persist"):
             raise Stop("TT / 11")
@@ -448,6 +527,7 @@ def main():
     if cpu_action:
         args.action="all" if action=="suite" else "reference"
         plan=plan_for(args)
+        print(tr("Suchgrenzen","Search limits"),plan["bounds"])
         plan["suite"]=action=="suite"
         board=hw.Board(plan)
         print(tr("CPU-Experiment. Dauerhafter Hardwaredefekt möglich. CPU-Autostart nur über 27.",
@@ -476,10 +556,10 @@ def main():
         if plan.get("suite"):
             raise Stop(tr("Kombiprofil nur überwacht über 25. Einzelprofile separat testen.",
                           "Combined profile requires 25. Test standalone profiles separately."))
+    elif action=="undo-curve":
+        plan=dict(clocks=[],limits=LIMITS)
     else:
         plan=plan_for(args)
-    if action=="undo-curve":
-        plan=dict(clocks=[],limits=LIMITS)
     board=hw.Board(plan)
     if not saved:
         runs.attach(plan,path,board)
@@ -517,12 +597,7 @@ def main():
         original=hw.previous_curve(board)
         print(hw.points(original))
         confirm(action)
-        try:
-            hw.replace_curve(board,original,undo=True)
-            sentinel.remove_curve_watch()
-        except BaseException:
-            sentinel.block("TT undo failed")
-            raise
+        undo_tt(hw,sentinel,board,original)
         return
     if action in ("apply","persist","accept-curve"):
         print(report(saved))
@@ -576,8 +651,8 @@ def main():
     if plan.get("tune") and max(plan["clocks"])>hw.maximum(board.standard):
         raise Stop("TT MHz / --clocks")
     if plan.get("tune"):
-        print(tr("TT wird zeitweise gestoppt. Feste GPU-Werte, danach Absenkung bis 40 mV. Kein automatisches Speichern in /etc.",
-                 "TT stops temporarily. Fixed GPU settings, then up to 40 mV reduction. No automatic write to /etc."))
+        print(tr("TT wird zeitweise gestoppt. Feste GPU-Werte, Absenkung gemäß Menü 29. Kein automatisches Speichern in /etc.",
+                 "TT stops temporarily. Fixed GPU settings, voltage reduction per menu 29. No automatic write to /etc."))
     prepared=supervisor.prepare(board,action,hw.ROOT,DE)
     confirm(action)
     with supervisor.standards(board,prepared,action):

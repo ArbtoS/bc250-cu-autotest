@@ -1,8 +1,8 @@
 [English](https://github.com/ArbtoS/bc250-cu-autotest#english) · [Deutsch](https://github.com/ArbtoS/bc250-cu-autotest#deutsch)
 
-# BC-250 CU Autotest · Beta 0.6
+# BC-250 CU Autotest · Beta 0.61
 
-[**Anleitung**](https://github.com/ArbtoS/bc250-cu-autotest#anleitung) · [Alle 28 Menüpunkte](https://github.com/ArbtoS/bc250-cu-autotest#alle-28-funktionen) · [Direktbefehle und Sprache](https://github.com/ArbtoS/bc250-cu-autotest#direktbefehle-und-sprache)
+[**Anleitung**](https://github.com/ArbtoS/bc250-cu-autotest#anleitung) · [Alle 31 Menüpunkte](https://github.com/ArbtoS/bc250-cu-autotest#alle-31-funktionen) · [Direktbefehle und Sprache](https://github.com/ArbtoS/bc250-cu-autotest#direktbefehle-und-sprache)
 
 Mit dem Autotest kannst du auf deinem BC-250 ausprobieren, wie weit du die CPU-Spannung senken kannst, welche Recheneinheiten der GPU (WGPs) sich nutzen lassen und bei welchem Takt die GPU den Test besteht. Dafür brauchst du Bazzite und den TT-Governor. Bisher liefen die Tests mit simulierten Registern. Der Praxistest am BC-250 steht noch aus.
 

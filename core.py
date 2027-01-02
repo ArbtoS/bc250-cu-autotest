@@ -6,7 +6,7 @@ import os
 import time
 from pathlib import Path
 
-VERSION = "Beta 0.6"
+VERSION = "Beta 0.61"
 MAX_GPU = 2000  # MHz, Obergrenze für Test und Freigabe auf allen Boards
 CLOCKS = [1500, 1600, 1700, 1850, MAX_GPU]
 FAIL_LIMIT = 3  # aufeinanderfolgende Rechenfehler, dann keine weitere Kombination starten
@@ -119,6 +119,9 @@ class Session:
 
     def trial(self, phase, mhz, extra, ref=None):
         """Ergebnis erst nach Rückkehr zur Referenz als abgeschlossen speichern."""
+        bounds=self.plan.get("bounds",{})
+        if 24+2*len(extra)>bounds.get("cu",40) or mhz>bounds.get("gpu_mhz",MAX_GPU):
+            raise Stop("CU / MHz / 29")
         key = f"{mhz}/{phase}/" + ",".join(extra)
         if key in self.rows and (extra or self.rows[key]["status"]=="PASS"):
             return self.rows[key]
@@ -230,7 +233,7 @@ class Session:
         if not completed_scan:
             self.data["best"] = None
         self.data.pop("curve",None)
-        candidates = hidden(self.hw.base)
+        candidates = hidden(self.hw.base) if self.plan.get("bounds",{}).get("cu",40)>24 else []
         single = self.plan.get("single")
         if single:
             if single not in candidates:
@@ -299,6 +302,8 @@ class Session:
                 return (overlap,imbalance(add),len(add))
             for add in sorted(options,key=priority):
                 attempt=sorted(accepted+list(add))
+                if 24+2*len(attempt)>self.plan.get("bounds",{}).get("cu",40):
+                    continue
                 if any(bad.issubset(attempt) for bad in rejected):
                     continue
                 if len(attempt)==1:

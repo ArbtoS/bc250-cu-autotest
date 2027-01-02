@@ -170,7 +170,9 @@ class Processor:
     def change(self, point):
         """Boost erst nach der Absenkung anheben. Beim Rückweg zuerst den Boost begrenzen."""
         f,s=point["mhz"],point["scale"]
-        if (not FLOOR<=f<=MAX_CLOCK or (f-STOCK)%STEP or not MIN_SCALE<=s<=0
+        bounds=getattr(self.board,"plan",{}).get("bounds",{})
+        if (not FLOOR<=f<=min(MAX_CLOCK,bounds.get("cpu_mhz",MAX_CLOCK)) or (f-STOCK)%STEP
+                or not max(MIN_SCALE,bounds.get("cpu_scale",MIN_SCALE))<=s<=0
                 or (f>STOCK and s>-12)):
             raise Stop("CPU range")
         self.board.guard()
@@ -218,6 +220,15 @@ class Processor:
             raise Stop(f"CPU VID {vid} mV")
         return vid
 
+    def check_live_clock(self,target):
+        """Im Leerlauf darf der Takt sinken. Auch ein einzelner zu hoher Kern beendet das Profil."""
+        ceiling=self.board.plan.get("bounds",{}).get("cpu_mhz",MAX_CLOCK)
+        upper=min(ceiling,target+CLOCK_TOL)
+        for i in self.cores if self.cores is not None else range(8):
+            freq=self.smu.q3_0x43_get_core_freq(i)
+            if freq>upper:
+                raise Stop(f"CPU {i} / {freq} MHz > {upper} MHz")
+
     def load(self,point,seconds):
         """stress-ng als Desktop-Benutzer. Auch Mischlast überwacht beide Temperaturkanäle."""
         b=self.board
@@ -248,7 +259,10 @@ class Processor:
                         self.cores=[i for i,f in enumerate(clocks) if f>3000]
                         if len(self.cores) not in (6,8) or len(self.cores)!=os.cpu_count()//2:
                             raise Stop("CPU topology / SMT")
-                    if any(not max(FLOOR,point["mhz"]-CLOCK_TOL)<=clocks[i]<=point["mhz"]+CLOCK_TOL for i in self.cores):
+                    # Die Messtoleranz darf eine engere Nutzervorgabe nicht erweitern.
+                    ceiling=b.plan.get("bounds",{}).get("cpu_mhz",MAX_CLOCK)
+                    upper=min(ceiling,point["mhz"]+CLOCK_TOL)
+                    if any(not max(FLOOR,point["mhz"]-CLOCK_TOL)<=clocks[i]<=upper for i in self.cores):
                         raise Stop("CPU MHz / throttling")
                     print("CPU MHz",clocks,"VID mV",vid,"°C",b.temperatures(),flush=True)
                 if now-started>=2:
@@ -265,12 +279,14 @@ class Processor:
             return max(values)
 
 
-def search(base, oc, test, lower=None):
+def search(base, oc, test, lower=None, bounds=None):
     """Nur bei knapper Temperaturreserve niedriger ansetzen. Harte Fehler bleiben verriegelt."""
-    target=STOCK
+    bounds=bounds or {}
+    ceiling=bounds.get("cpu_mhz",MAX_CLOCK)
+    target=min(STOCK,ceiling)
     while True:
         try:
-            return search_at(target,base,oc and target==STOCK,test)
+            return search_at(target,base,oc and target==STOCK,test,ceiling,bounds.get("cpu_scale",MIN_SCALE))
         except Warm:
             if not lower or target<=FLOOR:
                 raise
@@ -280,7 +296,7 @@ def search(base, oc, test, lower=None):
                 raise Stop("CPU floor")
 
 
-def search_at(target,base,oc,test):
+def search_at(target,base,oc,test,ceiling=MAX_CLOCK,minimum=MIN_SCALE):
     """Nach jedem Punkt neu messen. OC nur nach belegter Absenkung, mit separater Reserve."""
     scale=base["scale"]
     initial=test(target,scale,"reference",SHORT)
@@ -292,8 +308,8 @@ def search_at(target,base,oc,test):
     stagnant=0
     fine=best_vid<=FINE_FROM
     failed=False
-    while last["scale"]>MIN_SCALE:
-        s=max(MIN_SCALE,last["scale"]-(1 if fine else SCALE_STEP))
+    while last["scale"]>minimum:
+        s=max(minimum,last["scale"]-(1 if fine else SCALE_STEP))
         current=test(target,s,"uv",SHORT)
         if current is None:
             failed=True
@@ -331,7 +347,7 @@ def search_at(target,base,oc,test):
         raise Stop("CPU UV / backoff VID")
     peak=uv
     if oc and not failed and last["vid"]<=UV_TARGET and reserve<=-12 and uv["vid"]<=OC_START:
-        for clock in range(STOCK+STEP,MAX_CLOCK+1,STEP):
+        for clock in range(STOCK+STEP,ceiling+1,STEP):
             if peak["vid"]+50>=VID_STOP:
                 break
             result=test(clock,reserve,"oc",SHORT)

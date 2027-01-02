@@ -19,7 +19,7 @@ WATCH_DIR = hw.ROOT/"monitor"
 PENDING = hw.ROOT/"test-pending.json"
 FAULT = hw.ROOT/"blocked.json"
 # Nur die zur Laufzeit benötigten Dateien, nie ein Pfad in einem Benutzerverzeichnis.
-FILES = ("sentinel.py","linux.py","core.py","runs.py","curve.py","safety.py","history.py","bridge.sh")
+FILES = ("sentinel.py","bounds.py","linux.py","core.py","runs.py","curve.py","safety.py","history.py","bridge.sh")
 CHECK = 2  # Sekunden zwischen Kernel- und Governorprüfungen
 
 
@@ -127,6 +127,18 @@ def curve_watch():
     raise Stop("TT monitor")
 
 
+def stop_curve_watch():
+    """Nur den eigenen Kurvenwächter stoppen. Der TT-Vorstartschutz bleibt aktiv."""
+    if CURVE_UNIT.is_symlink():
+        raise Stop(str(CURVE_UNIT))
+    if CURVE_UNIT.exists():
+        if not hw.read(CURVE_UNIT).startswith("# BC250-CU-AUTOTEST"):
+            raise Stop(str(CURVE_UNIT))
+        hw.run("systemctl","stop",CURVE_UNIT.name)
+        if hw.active(CURVE_UNIT.stem):
+            raise Stop(str(CURVE_UNIT))
+
+
 def remove_curve_watch():
     """Nur eigene Dienste entfernen. Der Vorstartschutz wird zuletzt entfernt."""
     for unit in (CURVE_UNIT,RECOVERY_UNIT):
@@ -136,7 +148,8 @@ def remove_curve_watch():
             hw.run("systemctl","disable","--now",unit.name)
             unit.unlink()
             hw.run("systemctl","daemon-reload")
-    (hw.ROOT/"curve-pending").unlink(missing_ok=True)
+    # Nur der Wächter selbst entfernt seinen Marker nach sauberem Ende.
+    # Nach einem Absturz archiviert erst Menü 26 die verbliebene Sperre.
 
 
 def recover_before_tt(digest):

@@ -70,6 +70,17 @@ class VoltageTests(unittest.TestCase):
         (self.folder/"in0_input").write_text("942")
         b.watch.poll()
 
+    def test_saved_clock_ceiling(self):
+        b=self.monitor()
+        b.plan["bounds"]={"gpu_mhz":1850}
+        b.transition([(1850,950)])
+        b.watch.poll()
+        b.arm_voltage([(1850,950)])
+        with self.assertRaisesRegex(Stop,"GPU MHz"):
+            b.watch.poll()
+        (self.folder/"freq1_input").write_text("1850000000")
+        b.watch.poll()
+
     def test_first_transition(self):
         b=self.monitor()
         b.raw=curve.SIM_CONFIG
@@ -110,6 +121,27 @@ class VoltageTests(unittest.TestCase):
                 linux.replace_curve(b,draft,remember=True,handover=handover)
         handover.assert_not_called()
         self.assertEqual(config.read_bytes(),b.raw)
+
+    def test_undo_interrupted_at_handover(self):
+        b=self.monitor()
+        b.raw=curve.SIM_CONFIG
+        b.info=self.board.info
+        b.guard=Mock()
+        b.watch=b.voltage_table=None
+        config=self.folder/"config.toml"
+        config.write_bytes(b.raw)
+        (self.folder/("config-"+b.info["toml"]+".toml")).write_bytes(b.raw)
+        original=curve.render(b.raw,{1500:800})
+        def stop():
+            self.assertTrue(b.watch.threads)
+            self.assertTrue(b.voltage_table[1])
+            raise KeyboardInterrupt
+        with patch("linux.ROOT",self.folder),patch("linux.CONFIG",config), \
+                patch("linux.write_config",side_effect=config.write_bytes), \
+                patch("linux.run") as run,patch("linux.active",return_value=True),self.assertRaises(KeyboardInterrupt):
+            linux.replace_curve(b,original,undo=True,prepare=stop)
+        self.assertEqual(config.read_bytes(),original)
+        run.assert_called_once_with("systemctl","restart",linux.TT)
 
     def test_sensor_faults(self):
         b=self.monitor()

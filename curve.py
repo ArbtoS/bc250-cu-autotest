@@ -180,6 +180,7 @@ def tune(session):
     # Bestehende Zwischenpunkte mitprüfen, damit die TT-Kurve monoton bleibt.
     stages=sorted({top} | {f for f in session.plan["clocks"] if f<=top} |
                   {f for f,v in points(raw) if low<=f<=top})
+    depth=session.plan.get("bounds",{}).get("gpu_uv",DEPTH)
     previous=max(v for f,v in points(raw) if f<low)
     chosen={}
     for f in stages:
@@ -188,7 +189,7 @@ def tune(session):
             raise Stop(f"baseline {f} MHz")
         last=start
         measured=data["probes"][f"baseline/{f}/{start}"]["measured_mv"]
-        for v in range(start-STEP,max(700,previous,start-DEPTH)-1,-STEP):
+        for v in range(start-STEP,max(700,previous,start-depth)-1,-STEP):
             if not probe(session,f,v,"search",PROBE):
                 break
             # 5 mV Sollabstand können kleiner als die Sensorauflösung sein.

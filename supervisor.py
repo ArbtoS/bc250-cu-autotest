@@ -115,7 +115,8 @@ def simulate(action,path,gpu_scan=None):
         if phase=="oc" and f==cpu.MAX_CLOCK:
             return None
         return dict(mhz=f,scale=s,vid=1180+s*5+(f-cpu.STOCK)//2)
-    result=cpu.search(dict(scale=0),action=="cpu-oc",test)
+    import bounds
+    result=cpu.search(dict(scale=0),action=="cpu-oc",test,bounds=bounds.read())
     data=dict(uv_target_mv=cpu.UV_TARGET,action=action,started=stamp(),status="SIMULATION",result=result)
     if action=="suite":
         show(data)
@@ -139,7 +140,8 @@ def prepare(board, action, root, de):
     base=cpu.origin()
     if base["profile"]!="stock":
         print(base["service"],base["config"],base["mhz"],"MHz | scale",base["scale"])
-    print(f"{2*sum(x.bit_count() for x in board.original[:4])} CU -> 24 CU · GPU 1500 MHz / TT · CPU 3500 MHz / Scale 0")
+    start=min(cpu.STOCK,board.plan.get("bounds",{}).get("cpu_mhz",cpu.STOCK))
+    print(f"{2*sum(x.bit_count() for x in board.original[:4])} CU -> 24 CU · GPU 1500 MHz / TT · CPU {start} MHz / Scale 0")
     if base["profile"]=="stock":
         text=("Kein belegtes CPU-Profil. Nur bei unveränderter CPU STOCK eingeben. Bei eigenem UV abbrechen. "
               if de else "No verified CPU profile. Type STOCK only for a stock CPU. Cancel for custom undervolting. ")
@@ -154,7 +156,7 @@ def prepare(board, action, root, de):
 
 @contextmanager
 def standards(board, prepared, action=None):
-    """Tests bei 24 CU und 3500 MHz beginnen. Bei unbekanntem CPU-Zustand keine Änderung."""
+    """Tests bei 24 CU und höchstens 3500 MHz beginnen. Bei unbekanntem CPU-Zustand keine Änderung."""
     base,factory=prepared
     interrupted=None
     watch=Watch(board)
@@ -207,9 +209,14 @@ def standard_clocks(board,base,factory):
     """CPU-Kurvenwert aus dem erkannten Profil wieder anwenden. Kein SMU-Scale-Getter vorhanden."""
     smu=factory(use_flock=True) if factory else None
     chip=cpu.Processor(board,base,smu) if smu else None
+    cap=None
     try:
         if smu and not smu.check_test_message():
             raise Stop("SMU")
+        ceiling=getattr(board,"plan",{}).get("bounds",{}).get("cpu_mhz",cpu.STOCK)
+        if ceiling<cpu.STOCK:
+            cap=chip.cap if chip else cpu.Cap()
+            cap.set(ceiling)
         board.clock(cpu.GPU_START)
         if chip and base["profile"]!="stock":
             # Die bestehende UV-Kurve nur temporär auf Scale 0 setzen.
@@ -220,12 +227,18 @@ def standard_clocks(board,base,factory):
         if chip:
             chip.sample()
             board.watch.cpu_reader=chip.sample
+        # Nur im Hauptablauf prüfen. Der Sensor-Thread könnte sonst während
+        # eines regulären CPUFreq-Wechsels halbfertige Policies sehen.
+        board.cpu_cap=cap
         yield chip
     finally:
+        board.cpu_cap=None
         board.watch.cpu_reader=None
         try:
             if chip:
                 chip.restore()
+            elif cap:
+                cap.restore()
         finally:
             try:
                 board.restore()
@@ -467,10 +480,12 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
                     board.guard()
                     chip.cap.check()
                     chip.sample()
-                    if previous.get("action")=="suite" and time.monotonic()>=next_check:
-                        board.check(best["mask"])
-                        if baseline.active_tt()!=draft:
-                            raise Stop("TT live profile changed")
+                    if time.monotonic()>=next_check:
+                        chip.check_live_clock(daily["mhz"])
+                        if previous.get("action")=="suite":
+                            board.check(best["mask"])
+                            if baseline.active_tt()!=draft:
+                                raise Stop("TT live profile changed")
                         next_check=time.monotonic()+LIVE_CHECK
                     next_cursor=board.cursor()
                     board.journal(cursor,{})
@@ -481,7 +496,7 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
         else:
             if action=="suite":
                 gaming.eta(gaming.estimate(board.plan,board.plan["clocks"])+cpu.LONG+cpu.SHORT*20)
-            data["result"]=cpu.search(dict(scale=0),action=="cpu-oc",test,lower)
+            data["result"]=cpu.search(dict(scale=0),action=="cpu-oc",test,lower,board.plan.get("bounds"))
             if action=="suite":
                 print("CPU UV",data["result"]["daily"],flush=True)
                 # Die geprüfte UV-Stufe beim ermittelten CPU-Takt während der GPU-Suche beibehalten.

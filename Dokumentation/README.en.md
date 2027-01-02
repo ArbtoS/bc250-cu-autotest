@@ -4,7 +4,7 @@
 
 ## User guide
 
-[All 28 functions](#all-28-functions) · [Commands and language](#commands-and-language)
+[All 31 functions](#all-31-functions) · [Commands and language](#commands-and-language)
 
 ### Download and run the project
 
@@ -60,7 +60,7 @@ The [test planner](../core.py) favours the highest number of passing CUs, then t
 
 ### Using the combined profile at startup
 
-**Beta 0.6 hasn’t been tested on a BC-250 yet.** The service runs CPU and GPU load checks at boot without prompting. Keep independent cooling active. A freeze can also stop monitoring. Make sure you can use the boot menu recovery procedure below.
+**Beta 0.61 hasn’t been tested on a BC-250 yet.** The service runs CPU and GPU load checks at boot without prompting. Keep independent cooling active. A freeze can also stop monitoring. Make sure you can use the boot menu recovery procedure below.
 
 1. Run **24** with this version. Check **14** to confirm that the combined test passed. A standalone GPU test, an old report or a simulation won’t qualify.
 2. You can try the profile with **25** first. Press `Ctrl+C` to end the session. Avoid starting another test that replaces the report before you save the profile.
@@ -96,7 +96,9 @@ Once you know what caused the lock, confirm **26** to archive earlier approvals 
 
 <a name="all-26-functions"></a>
 
-## All 28 functions
+<a name="all-28-functions"></a>
+
+## All 31 functions
 
 Choose the number on the left in the menu, or run the command in the third column from the project folder. Each command exits after one action. Check the requirements before you run it. **Never confirm `STOCK` if you’ve already lowered the CPU voltage.**
 
@@ -123,13 +125,36 @@ Choose the number on the left in the menu, or run the command in the third colum
 | 19 | Recover TT profile | `./start.sh recover` | Remove a temporary TT profile left behind by an interrupted test. Reboot if you’re unsure about the register settings. |
 | 20 | Open upstream WGP editor | `./start.sh editor` | Edit the mask manually outside the automated tests. Move with the arrow keys or `hjkl` and press Space to toggle a WGP. Press Enter or `a` to review, `y` to confirm or `q` to quit. |
 | 21 | Simulate without hardware | `./start.sh demo` | Try the quick test with sample data. The result tells you nothing about your hardware. |
-| 22 | Test CPU undervolting | `./start.sh cpu-uv` | The search for a lower CPU voltage starts at 3500 MHz. If the CPU gets too hot, the test steps down to as low as 3200 MHz. |
+| 22 | Test CPU undervolting | `./start.sh cpu-uv` | The search for a lower CPU voltage starts at up to 3500 MHz. If the CPU gets too hot, the test steps down to as low as 3200 MHz. |
 | 23 | Test CPU overclock with undervolting | `./start.sh cpu-oc` | You can try a higher CPU clock only after the CPU passes the test at a lower voltage. |
 | 24 | Complete run with CPU UV, CU, GPU clocks and mixed load | `./start.sh suite` | Test the CPU first, then the GPU, then both together. This run doesn’t overclock the CPU. |
 | 25 | Use verified profile until Ctrl+C | `./start.sh cpu-live` | Use the most recent matching profile until you press Ctrl+C to restore your previous settings. |
 | 26 | Review and acknowledge crash lock | `./start.sh unlock` | Find out why the lock was set before you acknowledge it. Then start a new test. |
 | 27 | Apply combined profile at boot | `./start.sh suite-install` | Only after **24** passes. Read the [startup instructions](#using-the-combined-profile-at-startup) before confirming. |
 | 28 | Stop combined profile and remove startup service | `./start.sh suite-remove` | Stops the service and removes automatic startup. Check **9** and **14** after a failure. |
+| 29 | Set test limits | `./start.sh limits` | Choose how far the next test can go. |
+| 30 | Restore default limits | `./start.sh limits-reset` | Review the seven defaults and confirm to save them. |
+| 31 | Undo tuning and remove startup services | `./start.sh reset-all` | Stops the autotest profile services, restores 24 CUs and undoes the autotest’s TT changes. |
+
+### Limits for the complete run
+
+To test up to **36 CUs** and **1850 MHz GPU clock**, choose **29** and enter those two values. Press Enter to keep each of the other settings. Confirm with `YES` and start **24**. The test can stop earlier if the GPU gets too hot. With a limit of **24 CUs**, it skips the search for extra WGPs.
+
+| Setting | Default | Range |
+|---|---:|---|
+| CPU temperature (Tctl) | 90 °C | 16 to 90 °C |
+| GPU temperature (Edge) | 85 °C | 16 to 85 °C |
+| CPU clock | 3600 MHz | 3200 to 3500 MHz in 100 MHz steps, then 25 MHz steps up to 3600 MHz |
+| GPU clock | 2000 MHz | 1500 to 2000 MHz in 50 MHz steps |
+| Active CUs | 40 | 24 to 40 in pairs |
+| CPU undervolting | −50 scale | −50 to −3, include the minus sign |
+| GPU voltage reduction | 40 mV | 0 to 40 mV in 5 mV steps. Use 0 to keep the test baseline voltage. |
+
+**Only 23** can go above 3500 MHz on the CPU. **24** starts at up to 3500 MHz. Lower settings require Linux to enforce the selected limit on all CPU cores. The test stops if it can’t. Thermal margins still apply. With CPU and GPU limits of 85 °C and 80 °C, individual tests stop at or before 75 °C and 70 °C respectively. Command line options cannot raise the saved limits.
+
+The program saves the limits in `/etc/bc250-cu-autotest-limits.json`. They apply to tests and the resulting profiles. After changing them, repeat **24** before using the combined profile with **25** or **27**. End an active session with Ctrl+C or remove the startup service with **28** first.
+
+**30** restores the table defaults. **31** keeps your limits and undoes tuning. It leaves manually edited TT files alone. After a crash the program can’t verify CPU recovery. Check **9** and **14**. The crash lock stays in place.
 
 Each WGP contains two compute units (CUs). The mask determines which WGPs are active. TT refers to the Cyan Skillfish TT governor.
 
@@ -167,7 +192,7 @@ When the test ends or you press `Ctrl+C`, the program restores the settings it c
 
 #### How the program finds a CPU voltage
 
-The search starts at 3500 MHz with scale set to 0. The program lowers scale by two units per step until it reaches the [developer’s 1000 mV example](https://github.com/bc250-collective/bc250_smu_oc#undervolting), then by one unit at a time down to −50. The lowest target is [950 mV](https://github.com/bc250-collective/bc250_smu_oc/blob/17294cb495cf80bbd27254c711af4742c979d951/bc250_limits.py). Whether your CPU runs reliably at that setting depends on the chip.
+The search starts at up to 3500 MHz with scale set to 0. The program lowers scale by two units per step until it reaches the [developer’s 1000 mV example](https://github.com/bc250-collective/bc250_smu_oc#undervolting), then by one unit at a time down to −50. The lowest target is [950 mV](https://github.com/bc250-collective/bc250_smu_oc/blob/17294cb495cf80bbd27254c711af4742c979d951/bc250_limits.py). Whether your CPU runs reliably at that setting depends on the chip.
 
 Each step lasts 30 seconds. The program ignores the first two seconds and checks the highest reported voltage ID (VID) in the remaining time. The search ends when that peak is at most 950 mV. If the baseline already meets that target or three steps pass without a new low, the program won’t approve a profile.
 
@@ -203,7 +228,7 @@ These thresholds use the default settings. If you change a limit, the correspond
 Only **23** tests higher CPU clocks. The lower voltage must pass first. The program adds a margin to the lowest passing curve setting. If there isn’t enough room, it skips overclocking. Otherwise it raises the clock in 25 MHz steps up to 3600 MHz. For everyday use, it recommends one step below the best result, without going below the starting clock of the successful run.
 
 <details>
-<summary>Beta 0.6 · How the complete run selects a gaming profile</summary>
+<summary>Beta 0.61 · How the complete run selects a gaming profile</summary>
 
 Choose **24** and allow several hours. The time estimate covers only the load tests currently scheduled. Cooling breaks, extra WGP combinations, Vulkan checks and retries can add time.
 
@@ -230,7 +255,7 @@ Use **8** if you want to configure the GPU independently of the CPU. If the comp
 <details>
 <summary>Duration, clocks and verified masks</summary>
 
-The baseline uses 24 CUs, a 1500 MHz GPU clock and a 3500 MHz CPU clock. The program temporarily resets a recognised CPU undervolt. The search starts only after the baseline passes.
+The baseline uses 24 CUs, a 1500 MHz GPU clock and a CPU clock of up to 3500 MHz. The program temporarily resets a recognised CPU undervolt. The search starts only after the baseline passes.
 
 Choose 1 to 1440 minutes for **7**, or 15 to 1440 minutes for the final TT test in **8** and **6**. The default is 15 minutes. The current block runs to completion, so the test can take longer. The complete run includes the individual checks and skips the extra quick scan. You decide whether to apply the result.
 
@@ -342,7 +367,7 @@ Beta 0.6 adds balanced shader engine checks, optional SIMD tracking and monitore
 
 In the two-engine simulation, eight working extra WGPs reached 40 CUs. With no measurable group gain, the result stayed at 24 CUs. These figures come from software tests.
 
-In **Beta 0.6**, GPU tests go up to 2000 MHz. Fine tuning changes the voltage in 5 mV steps. Vulkan and OpenGL measure performance in these particular tests. Frame rates in your games may differ.
+In **Beta 0.61**, GPU tests go up to 2000 MHz. Fine tuning changes the voltage in 5 mV steps. Vulkan and OpenGL measure performance in these particular tests. Frame rates in your games may differ.
 
 When you press Ctrl+C, the program waits for all load processes to exit. A lock prevents a delayed CPU load from starting afterwards. Temperature monitoring continues while the program restores GPU and TT settings.
 
@@ -373,7 +398,7 @@ The menu follows your terminal’s `LANG` setting. If it starts with `de`, you�
 
 For direct commands **6**, **7** and **8**, set the duration with `--minutes`. The default is 15 minutes. Option **7** tests 24 CUs by default. Add `--best` to test the verified mask.
 
-The [menu table](#all-28-functions) lists every command. For **13**, supply a WGP ID, for example `./start.sh single 0.1.4`. Option **8** also accepts `./start.sh tune`.
+The [menu table](#all-31-functions) lists every command. For **13**, supply a WGP ID, for example `./start.sh single 0.1.4`. Option **8** also accepts `./start.sh tune`.
 
 Simulate the complete run without hardware
 

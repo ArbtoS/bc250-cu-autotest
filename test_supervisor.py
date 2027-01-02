@@ -198,7 +198,7 @@ class Checks(unittest.TestCase):
         smu=Mock()
         smu.q3_0x43_get_core_freq.return_value=3500
         smu.q3_0x36_get_current_cpu_voltage.return_value=1100
-        c=cpu.Processor(Mock(),dict(scale=-9,profile="known"),smu)
+        c=cpu.Processor(Mock(plan={}),dict(scale=-9,profile="known"),smu)
         with self.assertRaises(Stop):
             c.change(dict(mhz=3600,scale=0))
         self.assertFalse(smu.mock_calls)

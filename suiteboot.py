@@ -143,8 +143,15 @@ def install(confirm,de):
             raise Stop("CPU source")
     unit=unit_text(base.get("service",""))
     supervisor.show(proof)
-    print(("Beim Hochfahren starten CPU- und GPU-Lasttests. Lüftersteuerung prüfen. Rückweg über 28."
-           if de else "CPU and GPU load tests run at boot. Check fan control. Use 28 to undo."))
+    print(("WARNUNG: Bei jedem Systemstart laufen CPU- und GPU-Lasttests ohne Rückfrage. "
+           "Ein instabiles Profil kann den Rechner beim Hochfahren einfrieren. "
+           "Prüfe die Kühlung. Mit 28 entfernst du den Autostart."
+           if de else "WARNING: CPU and GPU load tests run at every boot without prompting. "
+           "An unstable profile can freeze the computer during startup. "
+           "Check cooling. Use 28 to remove automatic startup."))
+    print(("Falls der Rechner beim Start hängt, ergänze im Bootmenü einmalig die Kernelzeile um"
+           if de else "If startup hangs, add this to the kernel command line for one boot:"),
+          "systemd.mask="+UNIT.name)
     confirm("suite-install")
     ready()
     if cpu.origin()!=base or verify(board,base)!=proof:

@@ -30,11 +30,11 @@ class Limits(unittest.TestCase):
     def test_edit_cancel_defaults(self):
         self.assertEqual(list(main.ACTIONS)[28:],["limits","limits-reset","reset-all"])
         self.assertEqual(bounds.read(),bounds.DEFAULTS)
-        with patch("builtins.input",side_effect=["91","85","80","3300","1650","35","36","−30","25","JA"]):
+        with patch("builtins.input",side_effect=["4","91","85","80","3300","1650","35","36","−30","25","JA"]):
             bounds.configure(False,main.tr)
         values=bounds.read()
         self.assertEqual(list(values.values()),[85,80,3300,1650,36,-30,25])
-        with patch("builtins.input",return_value=""),self.assertRaises(Stop):
+        with patch("builtins.input",side_effect=["2",""]),self.assertRaises(Stop):
             bounds.configure(False,main.tr)
         self.assertEqual(bounds.read(),values)
         self.file.write_text("{")
@@ -43,6 +43,45 @@ class Limits(unittest.TestCase):
         with patch("builtins.input",return_value="JA"):
             bounds.configure(True,main.tr)
         self.assertEqual(bounds.read(),bounds.DEFAULTS)
+
+    def test_profiles_and_suite(self):
+        for number,f,cu,scale,depth in [("1",1600,28,-10,0),("2",1700,32,-15,15),("3",1850,36,-20,20)]:
+            expected=dict(cpu_temp=85,gpu_temp=80,cpu_mhz=3500,gpu_mhz=f,cu=cu,cpu_scale=scale,gpu_uv=depth)
+            if number=="1":
+                self.assertEqual(bounds.read(),expected)
+            with patch.object(main,"DE",False),patch("builtins.input",side_effect=[number,"YES"]):
+                bounds.configure(False,main.tr)
+            self.assertEqual(bounds.read(),expected)
+            with patch("sys.argv",["main.py","suite","--dry-run"]):
+                main.main()
+            data=json.loads(self.path.read_text("utf8"))
+            cpu=json.loads(self.path.with_suffix(".cpu.json").read_text("utf8"))["result"]
+            self.assertEqual(data["plan"]["bounds"],expected)
+            self.assertEqual(data["plan"]["limits"],[85,80])
+            self.assertEqual(data["plan"]["clocks"][-1],f)
+            self.assertEqual(max(row["cu"] for row in data["results"].values()),cu)
+            self.assertEqual(cpu["minimum"]["scale"],scale)
+            self.assertEqual(cpu["reference"]["mhz"],3500)
+            self.assertEqual(any(row["phase"]=="search" for row in data["probes"].values()),bool(depth))
+        with patch("builtins.input",return_value="JA"):
+            bounds.configure(True,main.tr)
+        self.assertEqual(bounds.read(),bounds.PROFILES["1"])
+
+    def test_existing_settings_and_cancel(self):
+        old=dict(cpu_temp=90,gpu_temp=85,cpu_mhz=3600,gpu_mhz=2000,cu=40,cpu_scale=-50,gpu_uv=40)
+        self.file.write_text(json.dumps(old))
+        for choice in ("","0"):
+            with patch("builtins.input",return_value=choice):
+                bounds.configure(False,main.tr)
+        with patch("builtins.input",return_value="5"),self.assertRaises(Stop):
+            bounds.configure(False,main.tr)
+        self.assertEqual(bounds.read(),old)
+        with patch("builtins.input",side_effect=["3","JA"]):
+            bounds.configure(False,main.tr)
+        with patch("builtins.input",side_effect=["4","","","","","30","","","JA"]):
+            bounds.configure(False,main.tr)
+        self.assertEqual(bounds.read(),dict(bounds.PROFILES["3"],cu=30))
+        self.assertEqual(bounds.PROFILES["3"]["cu"],36)
 
     def test_invalid(self):
         for key,value in dict(cpu_temp=91,gpu_temp=True,cu=37,cpu_scale=-2,

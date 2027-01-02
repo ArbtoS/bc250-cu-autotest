@@ -2,7 +2,7 @@
 
 [English](#english) · [Deutsch](#deutsch)
 
-## BC-250 CU Autotest · Beta 0.61
+## BC-250 CU Autotest · Beta 0.62
 
 [**User guide**](#user-guide) · [All 31 menu options](#all-31-functions) · [Commands and language](#commands-and-language)
 
@@ -62,15 +62,15 @@ The [test planner](core.py) favours the highest number of passing CUs, then the 
 
 ### Your first test
 
-1. Choose **2** and check the CPU (`Tctl`) and GPU (`edge`) temperatures. Don’t start a test if either reading is missing or looks wrong. Individual tests stop when the CPU reaches 80 °C or the GPU reaches 75 °C.
+1. Choose **2** and check the CPU (`Tctl`) and GPU (`edge`) temperatures. Don’t start a test if either reading is missing or looks wrong. Individual tests stop when the CPU reaches 75 °C or the GPU reaches 70 °C.
 2. Choose **1** to check your system. Fix any errors before continuing. If you’ve already lowered the CPU voltage, make sure you see both “CPU profile detected” and `Backup SHA256 OK`.
 3. Choose **3** for the reference test. The load starts as soon as you confirm with `YES` (`JA` in German). Open **14** and look for `PASS`. If you see any other result, find out why before continuing.
-4. Choose **24** to test a lower CPU voltage, additional GPU compute units (CUs) and GPU clock speeds. The final test puts both the CPU and GPU under load. Choose **8** for GPU tests alone. Only **23** tests CPU overclocking.
-5. Review the results under **14**. If the combined profile passed, choose **25** to use it with monitoring until you press `Ctrl+C`. The program won’t install the profile automatically.
+4. Check that level 1 is selected under **29**. Choose **24** to test a lower CPU voltage, additional GPU compute units (CUs) and GPU clock speeds. The final test puts both the CPU and GPU under load. Choose **8** for GPU tests alone. Only **23** tests CPU overclocking.
+5. Review the results under **14**. If the combined profile passed, choose **25** to use it with monitoring until you press `Ctrl+C`. Immediately after **24**, you can also choose **27** for the next boot. Read the warning before confirming. Press Enter to return without applying the profile.
 
 ### Using the combined profile at startup
 
-**Beta 0.61 hasn’t been tested on a BC-250 yet.** The service runs CPU and GPU load checks at boot without prompting. Keep independent cooling active. A freeze can also stop monitoring. Make sure you can use the boot menu recovery procedure below.
+**Beta 0.62 hasn’t been tested on a BC-250 yet.** The service runs CPU and GPU load checks at boot without prompting. Keep independent cooling active. A freeze can also stop monitoring. Make sure you can use the boot menu recovery procedure below.
 
 1. Run **24** with this version. Check **14** to confirm that the combined test passed. A standalone GPU test, an old report or a simulation won’t qualify.
 2. You can try the profile with **25** first. Press `Ctrl+C` to end the session. Avoid starting another test that replaces the report before you save the profile.
@@ -142,23 +142,33 @@ Choose the number on the left in the menu, or run the command in the third colum
 | 26 | Review and acknowledge crash lock | `./start.sh unlock` | Find out why the lock was set before you acknowledge it. Then start a new test. |
 | 27 | Apply combined profile at boot | `./start.sh suite-install` | Only after **24** passes. Read the [startup instructions](#using-the-combined-profile-at-startup) before confirming. |
 | 28 | Stop combined profile and remove startup service | `./start.sh suite-remove` | Stops the service and removes automatic startup. Check **9** and **14** after a failure. |
-| 29 | Set test limits | `./start.sh limits` | Choose how far the next test can go. |
+| 29 | Choose a test profile or set limits | `./start.sh limits` | Choose how far the next test can go. |
 | 30 | Restore default limits | `./start.sh limits-reset` | Review the seven defaults and confirm to save them. |
 | 31 | Undo tuning and remove startup services | `./start.sh reset-all` | Stops the autotest profile services, restores 24 CUs and undoes the autotest’s TT changes. |
 
 ### Limits for the complete run
 
-To test up to **36 CUs** and **1850 MHz GPU clock**, choose **29** and enter those two values. Press Enter to keep each of the other settings. Confirm with `YES` and start **24**. The test can stop earlier if the GPU gets too hot. With a limit of **24 CUs**, it skips the search for extra WGPs.
+Choose a level under **29** and confirm with `YES`. Use **4** to edit individual values or **0** to go back without saving. Each level sets the search limits for **24**. The test determines what your board can handle.
+
+| Choice under 29 | GPU clock | Active CUs | CPU undervolting | GPU voltage reduction |
+|---|---:|---:|---:|---:|
+| 1 · First hardware test (default) | 1600 MHz | 28 | −10 scale | 0 mV |
+| 2 | 1700 MHz | 32 | −15 scale | 15 mV |
+| 3 | 1850 MHz | 36 | −20 scale | 20 mV |
+
+All three levels cap the CPU at **3500 MHz**, with limits of **85 °C for the CPU** and **80 °C for the GPU**. Level 1 keeps the TT reference voltages. At 28 CUs, two extra WGPs can be active together. The scan also checks available WGPs individually.
+
+**Updating** keeps any limits you previously saved. To switch to the new defaults, use **30** or choose **1** under **29**. With no saved settings, the program starts at level 1. The table below lists the available manual settings.
 
 | Setting | Default | Range |
 |---|---:|---|
-| CPU temperature (Tctl) | 90 °C | 16 to 90 °C |
-| GPU temperature (Edge) | 85 °C | 16 to 85 °C |
-| CPU clock | 3600 MHz | 3200 to 3500 MHz in 100 MHz steps, then 25 MHz steps up to 3600 MHz |
-| GPU clock | 2000 MHz | 1500 to 2000 MHz in 50 MHz steps |
-| Active CUs | 40 | 24 to 40 in pairs |
-| CPU undervolting | −50 scale | −50 to −3, include the minus sign |
-| GPU voltage reduction | 40 mV | 0 to 40 mV in 5 mV steps. Use 0 to keep the test baseline voltage. |
+| CPU temperature (Tctl) | 85 °C | 16 to 90 °C |
+| GPU temperature (Edge) | 80 °C | 16 to 85 °C |
+| CPU clock | 3500 MHz | 3200 to 3500 MHz in 100 MHz steps, then 25 MHz steps up to 3600 MHz |
+| GPU clock | 1600 MHz | 1500 to 2000 MHz in 50 MHz steps |
+| Active CUs | 28 | 24 to 40 in pairs |
+| CPU undervolting | −10 scale | −50 to −3, include the minus sign |
+| GPU voltage reduction | 0 mV | 0 to 40 mV in 5 mV steps. Use 0 to keep the test baseline voltage. |
 
 **Only 23** can go above 3500 MHz on the CPU. **24** starts at up to 3500 MHz. Lower settings require Linux to enforce the selected limit on all CPU cores. The test stops if it can’t. Thermal margins still apply. With CPU and GPU limits of 85 °C and 80 °C, individual tests stop at or before 75 °C and 70 °C respectively. Command line options cannot raise the saved limits.
 
@@ -202,7 +212,7 @@ When the test ends or you press `Ctrl+C`, the program restores the settings it c
 
 #### How the program finds a CPU voltage
 
-The search starts at up to 3500 MHz with scale set to 0. The program lowers scale by two units per step until it reaches the [developer’s 1000 mV example](https://github.com/bc250-collective/bc250_smu_oc#undervolting), then by one unit at a time down to −50. The lowest target is [950 mV](https://github.com/bc250-collective/bc250_smu_oc/blob/17294cb495cf80bbd27254c711af4742c979d951/bc250_limits.py). Whether your CPU runs reliably at that setting depends on the chip.
+The search starts at up to 3500 MHz with scale set to 0. The program lowers scale by two units per step until it reaches the [developer’s 1000 mV example](https://github.com/bc250-collective/bc250_smu_oc#undervolting), then by one unit until it reaches the limit from **29** (−10 by default, down to −50 manually). The lowest target is [950 mV](https://github.com/bc250-collective/bc250_smu_oc/blob/17294cb495cf80bbd27254c711af4742c979d951/bc250_limits.py). Whether your CPU runs reliably at that setting depends on the chip.
 
 Each step lasts 30 seconds. The program ignores the first two seconds and checks the highest reported voltage ID (VID) in the remaining time. The search ends when that peak is at most 950 mV. If the baseline already meets that target or three steps pass without a new low, the program won’t approve a profile.
 
@@ -215,7 +225,7 @@ If a calculation fails, the program moves two scale units towards the default fr
 
 #### If the CPU gets too hot
 
-The program watches both sensors. Under CPU-only load, it stops at a CPU temperature of 78 °C or earlier if the temperature rises too quickly. Once the CPU cools, it tries 3400, 3300 and 3200 MHz in turn if [CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html) supports those speeds. Each search starts at scale 0. The program then restores the previous Linux clock limits.
+The program watches both sensors. Under CPU-only load, it stops at a CPU temperature of 73 °C or earlier if the temperature rises too quickly. Once the CPU cools, it tries 3400, 3300 and 3200 MHz in turn if [CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html) supports those speeds. Each search starts at scale 0. The program then restores the previous Linux clock limits.
 
 The lowest test target is 3200 MHz. Idle clocks can be lower. A missing clock step, inconsistent readings or a limit violation ends the test.
 
@@ -223,22 +233,22 @@ The lowest test target is 3200 MHz. Idle clocks can be lower. A missing clock st
 
 The verified CPU undervolt stays active. At 1500 MHz, the program tests 24 CUs first. It then tests each additional WGP alone and with the others that passed. Only those WGPs move on to higher clocks. If the baseline fails at a higher clock, the program returns to the last passing speed. Three consecutive calculation errors end the run.
 
-Where possible, the program retests the best mask 50 MHz below its highest passing clock. It then tests lower GPU voltages and finally loads the CPU and GPU together for at least 15 minutes. If that test fails, you can’t apply the combined profile.
+Where possible, the program retests the best mask 50 MHz below its highest passing clock. Levels 2 and 3 also test lower GPU voltages. Finally, the program loads the CPU and GPU together for at least 15 minutes. If that test fails, you can’t apply the combined profile.
 
 #### Temperature limits during testing
 
 These thresholds use the default settings. If you change a limit, the corresponding thresholds shift by the same amount. A rapid temperature rise can stop a test earlier.
 
-- Individual tests stop when the CPU reaches 80 °C or the GPU reaches 75 °C.
-- Under combined load and during monitored use, the limits are 85 °C for the CPU and 80 °C for the GPU.
-- After a cooling break, the CPU must stay below 75 °C and the GPU below 70 °C at the same time for five seconds. The program gives up after 180 seconds.
+- Individual tests stop when the CPU reaches 75 °C or the GPU reaches 70 °C.
+- Under combined load and during monitored use, the limits are 80 °C for the CPU and 75 °C for the GPU.
+- After a cooling break, the CPU must stay below 70 °C and the GPU below 65 °C at the same time for five seconds. The program gives up after 180 seconds.
 
 #### Overclocking the CPU with option 23
 
-Only **23** tests higher CPU clocks. The lower voltage must pass first. The program adds a margin to the lowest passing curve setting. If there isn’t enough room, it skips overclocking. Otherwise it raises the clock in 25 MHz steps up to 3600 MHz. For everyday use, it recommends one step below the best result, without going below the starting clock of the successful run.
+To test above 3500 MHz, raise the CPU limit manually with **4** under **29** and choose **23**. The lower voltage must pass first. The program adds a margin to the lowest passing curve setting. If there isn’t enough room, it skips overclocking. Otherwise it raises the clock in 25 MHz steps up to 3600 MHz. For everyday use, it recommends one step below the best result, without going below the starting clock of the successful run.
 
 <details>
-<summary>Beta 0.61 · How the complete run selects a gaming profile</summary>
+<summary>Beta 0.62 · How the complete run selects a gaming profile</summary>
 
 Choose **24** and allow several hours. The time estimate covers only the load tests currently scheduled. Cooling breaks, extra WGP combinations, Vulkan checks and retries can add time.
 
@@ -288,8 +298,8 @@ The table shows the default upper limits. Individual tests stop earlier.
 
 | Driver and label | Meaning | Stop at |
 | --- | --- | --- |
-| k10temp / Tctl | CPU control value, may differ from Tdie | 90 °C |
-| amdgpu / edge | GPU edge on PCI device 1002:13fe | 85 °C |
+| k10temp / Tctl | CPU control value, may differ from Tdie | 85 °C |
+| amdgpu / edge | GPU edge on PCI device 1002:13fe | 80 °C |
 
 An independent monitor reads both sensors about every 250 ms, including during clock changes, pauses and recovery. The test stops if a reading fails, the mapping changes, a limit is reached or more than two seconds pass without a sample. During a test you can see temperature, clock speed and voltage in the terminal. The report lists peak values.
 
@@ -299,7 +309,7 @@ An independent monitor reads both sensors about every 250 ms, including during c
 
 1. Check the sensors with **2** and your system with **1**. The full GPU run needs an active TT service, a matching safe-points TOML file and readable GPU voltage values (VDDGFX). Only the test can confirm write access.
 2. **Close other clock utilities before choosing option 8.** Options **8** and **6** temporarily stop TT, so it can’t throttle the GPU during that time. The WGP search uses the GPU’s pp_od_clk_voltage interface and the default voltage for each clock in the [TT source](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/src/main.rs).
-3. With the best passing mask, the program also checks intermediate points up to the target clock. It lowers voltage by 5 mV at a time, by at most 40 mV in total. The search at that clock ends if a calculation fails or the median voltage stops falling. The program then retests the last passing setting with a 10 mV margin, capped at the original voltage. The extra margin must show up in the readings. These settings are experimental.
+3. With the best passing mask, the program also checks intermediate points up to the target clock. At 0 mV the program skips undervolting. Otherwise it lowers voltage in 5 mV steps up to the limit from **29**. The search at that clock ends if a calculation fails or the median voltage stops falling. The program then retests the last passing setting with a 10 mV margin, capped at the original voltage. The extra margin must show up in the readings. These settings are experimental.
 
    A missing or invalid VDDGFX reading stops the run. Even one reading more than 8 mV above target is enough to stop it. During a transition, the higher of the two maximum values briefly applies. At target load, the voltage must stay within 8 mV of the target in either direction. The median clock must reach at least 97% of the target. Samples are about 250 ms apart, so shorter spikes can go undetected.
 4. TT then tests the draft under changing loads for at least 15 minutes. The best WGP mask determines the highest clock. Below the starting clock, the default TT points apply. You’ll find the draft at `/var/lib/bc250-cu-autotest/state.draft.toml`. The original TOML file stays untouched. When the test finishes normally, the program restores TT and the original mask.
@@ -377,7 +387,7 @@ Beta 0.6 adds balanced shader engine checks, optional SIMD tracking and monitore
 
 In the two-engine simulation, eight working extra WGPs reached 40 CUs. With no measurable group gain, the result stayed at 24 CUs. These figures come from software tests.
 
-In **Beta 0.61**, GPU tests go up to 2000 MHz. Fine tuning changes the voltage in 5 mV steps. Vulkan and OpenGL measure performance in these particular tests. Frame rates in your games may differ.
+In **Beta 0.62**, GPU tests go up to 1600 MHz by default or up to 2000 MHz with manual settings. Fine tuning changes the voltage in 5 mV steps. Vulkan and OpenGL measure performance in these particular tests. Frame rates in your games may differ.
 
 When you press Ctrl+C, the program waits for all load processes to exit. A lock prevents a delayed CPU load from starting afterwards. Temperature monitoring continues while the program restores GPU and TT settings.
 
@@ -426,7 +436,7 @@ Simulate the GPU run and display the report
 **Both examples put your hardware under load.** Use them only after the preliminary checks pass. Choose the command you need. The first runs a full test with custom clock steps.
 
 ```bash
-./start.sh full --clocks 1500,1700,1850,2000 --cpu 85 --gpu 80
+./start.sh full --clocks 1500,1600 --cpu 82 --gpu 77
 ```
 
 The second command requires a verified mask. It tests that mask for 60 minutes.
@@ -455,7 +465,7 @@ Thanks to mrfrakes and the contributors to [bc250_smu_oc](https://github.com/bc2
 
 [English](#english) · [Deutsch](#deutsch)
 
-## BC-250 CU Autotest · Beta 0.61
+## BC-250 CU Autotest · Beta 0.62
 
 [**Anleitung**](#anleitung) · [Alle 31 Menüpunkte](#alle-31-funktionen) · [Direktbefehle und Sprache](#direktbefehle-und-sprache)
 
@@ -517,15 +527,15 @@ Bei der [Testplanung](core.py) zählt zuerst, wie viele CUs den Test bestehen. B
 
 ### Dein erster Test
 
-1. Wähle **2** und prüfe die Temperaturen von CPU (`Tctl`) und GPU (`edge`). Starte keinen Test, wenn ein Wert fehlt oder unplausibel ist. Einzeltests stoppen bei 80 °C für die CPU oder 75 °C für die GPU.
+1. Wähle **2** und prüfe die Temperaturen von CPU (`Tctl`) und GPU (`edge`). Starte keinen Test, wenn ein Wert fehlt oder unplausibel ist. Mit Stufe 1 stoppen Einzeltests spätestens bei 75 °C für die CPU oder 70 °C für die GPU.
 2. Wähle **1** für den Systemcheck. Behebe gemeldete Fehler, bevor du weitermachst. Hast du die CPU-Spannung schon gesenkt, müssen „CPU-Profil erkannt“ und `Backup SHA256 OK` erscheinen.
 3. Wähle **3** für den Referenztest. Sobald du mit `JA` (auf Englisch `YES`) bestätigst, beginnt der Belastungstest. Öffne anschließend **14**. Mach erst weiter, wenn dort `PASS` steht. Kläre bei jedem anderen Ergebnis zuerst die Ursache.
-4. Mit **24** testest du nacheinander eine niedrigere CPU-Spannung, zusätzliche GPU-Recheneinheiten (CUs) und den GPU-Takt. Zum Schluss laufen CPU und GPU unter gemeinsamer Last. Für den reinen GPU-Test wählst du **8**. Wenn du die CPU übertakten möchtest, wähle dafür separat **23**.
-5. Schau dir die Ergebnisse unter **14** an. Hat das gemeinsame Profil den Test bestanden, kannst du es mit **25** unter Überwachung nutzen, bis du `Strg+C` drückst. Das Programm installiert das Profil nicht automatisch.
+4. Prüfe unter **29**, ob Stufe 1 gewählt ist. Mit **24** testest du nacheinander eine niedrigere CPU-Spannung, zusätzliche GPU-Recheneinheiten (CUs) und den GPU-Takt. Zum Schluss laufen CPU und GPU unter gemeinsamer Last. Für den reinen GPU-Test wählst du **8**. Wenn du die CPU übertakten möchtest, wähle dafür separat **23**.
+5. Schau dir die Ergebnisse unter **14** an. Hat das gemeinsame Profil den Test bestanden, kannst du es mit **25** unter Überwachung nutzen, bis du `Strg+C` drückst. Direkt nach **24** kannst du auch **27** für den nächsten Systemstart wählen. Lies die Warnung und bestätige bewusst. Mit Enter kehrst du ohne Übernahme zurück.
 
 ### Gesamtprofil nach dem Einschalten verwenden
 
-**Beta 0.61 ist noch nicht am BC-250 erprobt.** Der Startdienst erzeugt CPU- und GPU-Last ohne Rückfrage. Lass die unabhängige Kühlung laufen. Bei einem Stillstand kann auch die Überwachung ausfallen. Halte den unten beschriebenen Weg über das Bootmenü bereit.
+**Beta 0.62 ist noch nicht am BC-250 erprobt.** Der Startdienst erzeugt CPU- und GPU-Last ohne Rückfrage. Lass die unabhängige Kühlung laufen. Bei einem Stillstand kann auch die Überwachung ausfallen. Halte den unten beschriebenen Weg über das Bootmenü bereit.
 
 1. Starte **24** mit dieser Version. Prüfe danach unter **14**, ob der gemeinsame Test bestanden ist. Ein reiner GPU-Test, ein alter Bericht oder eine Simulation reicht für den Autostart nicht aus.
 2. Mit **25** kannst du das Profil vorab ausprobieren. Beende die Sitzung mit `Strg+C`. Starte vor dem Speichern keinen anderen Test, der den Bericht ersetzt.
@@ -597,23 +607,33 @@ Die Nummer links wählst du im Menü. Alternativ kannst du den Befehl aus der dr
 | 26 | Absturzsperre prüfen und quittieren | `./start.sh unlock` | Kläre zuerst, warum der Test gesperrt ist. Bestätige erst danach und starte einen neuen Test. |
 | 27 | Gesamtprofil beim Systemstart anwenden | `./start.sh suite-install` | Nur nach bestandenem Test **24**. Prüfe vor dem Bestätigen den Abschnitt zum [Autostart](#gesamtprofil-nach-dem-einschalten-verwenden). |
 | 28 | Gesamtprofil stoppen und Autostart entfernen | `./start.sh suite-remove` | Beendet den Dienst und entfernt den Autostart. Prüfe nach einem Fehler **9** und **14**. |
-| 29 | Obergrenzen einstellen | `./start.sh limits` | Lege fest, wie weit der nächste Test gehen darf. |
+| 29 | Testprofil wählen oder Obergrenzen einstellen | `./start.sh limits` | Lege fest, wie weit der nächste Test gehen darf. |
 | 30 | Obergrenzen auf Standard zurücksetzen | `./start.sh limits-reset` | Zeigt dir die sieben Standardwerte und speichert sie nach deiner Bestätigung. |
 | 31 | Tuning zurücknehmen und Autostart entfernen | `./start.sh reset-all` | Beendet die eigenen Profildienste, stellt 24 CU wieder her und nimmt die TT-Änderungen des Autotests zurück. |
 
 ### Obergrenzen für den Gesamtlauf
 
-Wenn du zum Beispiel höchstens **36 CU** und **1850 MHz GPU-Takt** testen möchtest, wähle **29**. Drücke bei allen anderen Werten einfach Enter. Bestätige mit `JA` und starte **24**. Der Test darf früher aufhören, etwa wenn die GPU zu warm wird. Bei **24 CU** überspringt er die Suche nach zusätzlichen WGPs.
+Wähle unter **29** eine Stufe und bestätige mit `JA`. Mit **4** änderst du einzelne Werte, mit **0** kehrst du ohne Änderungen zurück. Die Stufen legen fest, wie weit **24** suchen darf. Erst der Test zeigt, welche Einstellungen dein Board schafft.
+
+| Auswahl unter 29 | GPU-Takt | Aktive CUs | CPU-Absenkung | GPU-Absenkung |
+|---|---:|---:|---:|---:|
+| 1 · Erster Praxistest (Standard) | 1600 MHz | 28 | −10 Scale | 0 mV |
+| 2 | 1700 MHz | 32 | −15 Scale | 15 mV |
+| 3 | 1850 MHz | 36 | −20 Scale | 20 mV |
+
+Für alle drei Stufen gelten höchstens **3500 MHz CPU-Takt**, **85 °C CPU** und **80 °C GPU**. Bei Stufe 1 bleibt die GPU-Spannung auf den Testwerten der TT-Referenz. Mit 28 CU können zwei zusätzliche WGPs gleichzeitig aktiv sein. Die Suche prüft die verfügbaren WGPs auch einzeln.
+
+**Nach einem Update** bleiben gespeicherte Grenzen erhalten. Wenn du bereits Werte gespeichert hast, wähle für den ersten Lauf **30** oder unter **29** die **1**. Ohne gespeicherte Werte startet das Programm mit Stufe 1. Für eigene Grenzen stehen dir folgende Werte zur Verfügung.
 
 | Einstellung | Standard | Einstellbereich |
 |---|---:|---|
-| CPU-Temperatur (Tctl) | 90 °C | 16 bis 90 °C |
-| GPU-Temperatur (Edge) | 85 °C | 16 bis 85 °C |
-| CPU-Takt | 3600 MHz | 3200 bis 3500 MHz in 100er-Schritten, darüber in 25er-Schritten bis 3600 MHz |
-| GPU-Takt | 2000 MHz | 1500 bis 2000 MHz in 50er-Schritten |
-| Aktive CUs | 40 | 24 bis 40 in Zweierschritten |
-| CPU-Absenkung | −50 Scale | −50 bis −3, mit Minuszeichen eingeben |
-| GPU-Absenkung | 40 mV | 0 bis 40 mV in 5er-Schritten, 0 lässt die Spannung unverändert gegenüber der Testreferenz |
+| CPU-Temperatur (Tctl) | 85 °C | 16 bis 90 °C |
+| GPU-Temperatur (Edge) | 80 °C | 16 bis 85 °C |
+| CPU-Takt | 3500 MHz | 3200 bis 3500 MHz in 100er-Schritten, darüber in 25er-Schritten bis 3600 MHz |
+| GPU-Takt | 1600 MHz | 1500 bis 2000 MHz in 50er-Schritten |
+| Aktive CUs | 28 | 24 bis 40 in Zweierschritten |
+| CPU-Absenkung | −10 Scale | −50 bis −3, mit Minuszeichen eingeben |
+| GPU-Absenkung | 0 mV | 0 bis 40 mV in 5er-Schritten, 0 lässt die Spannung unverändert gegenüber der Testreferenz |
 
 **Nur 23** darf die CPU über 3500 MHz takten. **24** beginnt bei höchstens 3500 MHz. Für niedrigere Werte muss Linux den gewählten Takt auf allen CPU-Kernen begrenzen können. Andernfalls bricht der Test ab. Die Temperaturreserve bleibt erhalten. Bei 85 °C CPU und 80 °C GPU endet die Einzellast spätestens bei 75 °C bzw. 70 °C. Auch die Direktbefehle können die gespeicherten Grenzen nicht erhöhen.
 
@@ -657,7 +677,7 @@ Am Ende des Tests oder bei `Strg+C` stellt das Programm die Werte zurück, die e
 
 #### So sucht das Programm die passende CPU-Spannung
 
-Die Suche beginnt bei höchstens 3500 MHz und Scale 0. Bis zum [1000-mV-Beispiel des Entwicklers](https://github.com/bc250-collective/bc250_smu_oc#undervolting) sinkt Scale pro Schritt um zwei, danach um eins bis höchstens −50. Der niedrigste Zielwert ist [950 mV](https://github.com/bc250-collective/bc250_smu_oc/blob/17294cb495cf80bbd27254c711af4742c979d951/bc250_limits.py). Ob deine CPU damit stabil läuft, hängt vom einzelnen Chip ab.
+Die Suche beginnt bei höchstens 3500 MHz und Scale 0. Bis zum [1000-mV-Beispiel des Entwicklers](https://github.com/bc250-collective/bc250_smu_oc#undervolting) sinkt Scale pro Schritt um zwei, danach um eins bis zur Grenze aus **29** (Standard −10, manuell bis −50). Der niedrigste Zielwert ist [950 mV](https://github.com/bc250-collective/bc250_smu_oc/blob/17294cb495cf80bbd27254c711af4742c979d951/bc250_limits.py). Ob deine CPU damit stabil läuft, hängt vom einzelnen Chip ab.
 
 Jede Stufe dauert 30 Sekunden. Die ersten zwei Sekunden zählen nicht. Sobald der höchste gemeldete Spannungswert (VID) der restlichen Zeit bei höchstens 950 mV liegt, endet die Suche. Liegt schon die Referenz so niedrig oder verbessert sich der bisherige Bestwert drei Stufen lang nicht, gibt das Programm kein Profil frei.
 
@@ -670,7 +690,7 @@ Bei einem Rechenfehler geht das Programm von der letzten bestandenen Stufe zwei 
 
 #### Wenn die CPU zu warm wird
 
-Das Programm überwacht beide Sensoren. Bei reiner CPU-Last stoppt es bereits bei 78 °C CPU-Temperatur oder früher, wenn die Temperatur zu schnell steigt. Nach dem Abkühlen versucht es nacheinander 3400, 3300 und 3200 MHz, sofern [CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html) diese Stufen unterstützt. Die Suche beginnt jedes Mal bei Scale 0. Anschließend stellt das Programm die bisherigen Linux-Taktgrenzen wieder her.
+Das Programm überwacht beide Sensoren. Bei reiner CPU-Last stoppt es bereits bei 73 °C CPU-Temperatur oder früher, wenn die Temperatur zu schnell steigt. Nach dem Abkühlen versucht es nacheinander 3400, 3300 und 3200 MHz, sofern [CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html) diese Stufen unterstützt. Die Suche beginnt jedes Mal bei Scale 0. Anschließend stellt das Programm die bisherigen Linux-Taktgrenzen wieder her.
 
 Unter 3200 MHz testet es nicht. Im Leerlauf darf der Takt niedriger liegen. Fehlt eine benötigte Taktstufe, passen die Messwerte nicht oder wird eine Grenze überschritten, endet der Test.
 
@@ -678,22 +698,22 @@ Unter 3200 MHz testet es nicht. Im Leerlauf darf der Takt niedriger liegen. Fehl
 
 Die geprüfte CPU-Spannung bleibt eingestellt. Bei 1500 MHz testet das Programm zuerst 24 CU. Danach prüft es jedes weitere WGP einzeln und zusammen mit den bisher erfolgreichen WGPs. Nur diese kommen bei höheren Takten infrage. Scheitert die Referenz beim höheren Takt, kehrt das Programm zur letzten bestandenen Stufe zurück. Drei Rechenfehler in Folge beenden den Lauf.
 
-Wenn möglich, prüft das Programm die beste Maske noch einmal 50 MHz unter ihrem höchsten bestandenen Takt. Danach senkt es die GPU-Spannung und belastet zum Schluss CPU und GPU mindestens 15 Minuten zusammen. Scheitert dieser Test, kannst du das gemeinsame Profil nicht übernehmen.
+Wenn möglich, prüft das Programm die beste Maske noch einmal 50 MHz unter ihrem höchsten bestandenen Takt. Ab Stufe 2 prüft es auch niedrigere GPU-Spannungen. Zum Schluss belastet es CPU und GPU mindestens 15 Minuten zusammen. Scheitert dieser Test, kannst du das gemeinsame Profil nicht übernehmen.
 
 #### Bei welchen Temperaturen stoppt der Test?
 
 Die folgenden Werte gelten für die Standardeinstellungen. Wenn du die Grenzen änderst, verschieben sich die Schwellen um denselben Betrag. Steigt die Temperatur schnell, kann der Test früher enden.
 
-- Bei Einzeltests reicht es, wenn die CPU 80 °C oder die GPU 75 °C erreicht.
-- Bei gemeinsamer Last und im überwachten Betrieb liegen die Grenzen bei 85 °C für die CPU und 80 °C für die GPU.
-- Nach einer Abkühlpause geht es erst weiter, wenn die CPU fünf Sekunden unter 75 °C und die GPU gleichzeitig unter 70 °C bleibt. Nach 180 Sekunden Wartezeit bricht das Programm ab.
+- Bei Einzeltests reicht es, wenn die CPU 75 °C oder die GPU 70 °C erreicht.
+- Bei gemeinsamer Last und im überwachten Betrieb liegen die Grenzen bei 80 °C für die CPU und 75 °C für die GPU.
+- Nach einer Abkühlpause geht es erst weiter, wenn die CPU fünf Sekunden unter 70 °C und die GPU gleichzeitig unter 65 °C bleibt. Nach 180 Sekunden Wartezeit bricht das Programm ab.
 
 #### CPU übertakten mit Menüpunkt 23
 
-Nur **23** testet einen höheren CPU-Takt. Dafür muss die niedrigere Spannung den Test bestanden haben. Das Programm rechnet bei der niedrigsten bestandenen Kurvenstufe eine Reserve ein. Reicht sie nicht, fällt der Versuch aus. Andernfalls steigt der Takt in Schritten von 25 MHz bis höchstens 3600 MHz. Für den Alltag empfiehlt das Programm eine Stufe unter dem besten Ergebnis, mindestens aber den Ausgangstakt der erfolgreichen Testreihe.
+Für CPU-Takte über 3500 MHz musst du unter **29** mit **4** die Grenze anheben und **23** wählen. Dafür muss die niedrigere Spannung den Test bestanden haben. Das Programm rechnet bei der niedrigsten bestandenen Kurvenstufe eine Reserve ein. Reicht sie nicht, fällt der Versuch aus. Andernfalls steigt der Takt in Schritten von 25 MHz bis höchstens 3600 MHz. Für den Alltag empfiehlt das Programm eine Stufe unter dem besten Ergebnis, mindestens aber den Ausgangstakt der erfolgreichen Testreihe.
 
 <details>
-<summary>Beta 0.61 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
+<summary>Beta 0.62 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
 
 Wähle **24** und plane mehrere Stunden ein. Die Restzeit im Menü umfasst nur die bisher geplanten Lastphasen. Abkühlpausen, weitere WGP-Kombinationen, Vulkan-Tests und Wiederholungen können den Lauf verlängern.
 
@@ -743,8 +763,8 @@ Die Tabelle zeigt die voreingestellten Obergrenzen. Die einzelnen Tests stoppen 
 
 | Treiber und Label | Bedeutung | Abbruch ab |
 | --- | --- | --- |
-| k10temp / Tctl | CPU-Regelwert, kann von Tdie abweichen | 90 °C |
-| amdgpu / edge | GPU Edge am PCI-Gerät 1002:13fe | 85 °C |
+| k10temp / Tctl | CPU-Regelwert, kann von Tdie abweichen | 85 °C |
+| amdgpu / edge | GPU Edge am PCI-Gerät 1002:13fe | 80 °C |
 
 Eine unabhängige Überwachung liest beide Sensoren etwa alle 250 ms aus, auch bei Taktwechseln, in Pausen und beim Zurückstellen. Der Test stoppt, wenn eine Messung fehlschlägt, sich die Zuordnung ändert, eine Grenze erreicht ist oder länger als zwei Sekunden kein Messwert eintrifft. Unter Last siehst du Temperatur, Takt und Spannung im Terminal. Die höchsten Werte findest du im Bericht.
 
@@ -754,7 +774,7 @@ Bei der [Achtkern-Telemetrie](https://github.com/higorprado/bc250-8core-telemetr
 
 1. Prüfe mit **2** die Sensoren und mit **1** das System. Für den GPU-Gesamtlauf muss TT aktiv sein. Du brauchst eine passende TOML-Datei mit den TT-Stützpunkten (safe-points) und lesbare VDDGFX-Werte für die GPU-Spannung. Ob der Schreibzugriff funktioniert, zeigt sich erst im Test.
 2. **Schließe andere Taktprogramme, bevor du Menüpunkt 8 wählst.** Bei **8** und **6** stoppt TT vorübergehend und kann dann nicht drosseln. Für die WGP-Suche nutzt das Programm die GPU-Schnittstelle pp_od_clk_voltage und für jeden Takt die Standardspannung aus dem [TT-Quellcode](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/src/main.rs).
-3. Mit der besten bestandenen Maske prüft das Programm auch die Zwischenpunkte bis zum Zieltakt. Pro Schritt senkt es die Spannung um 5 mV, insgesamt höchstens um 40 mV. Die Suche an diesem Takt endet bei einem Rechenfehler oder sobald der Median der gemessenen Spannung nicht mehr sinkt. Dann prüft das Programm den letzten bestandenen Wert mit 10 mV Reserve erneut. Es geht dabei höchstens bis zur ursprünglichen Spannung. Die zusätzliche Reserve muss messbar sein. Diese Einstellungen sind experimentell.
+3. Mit der besten bestandenen Maske prüft das Programm auch die Zwischenpunkte bis zum Zieltakt. Bei 0 mV entfällt die Absenkung. Sonst sinkt die Spannung in Schritten von 5 mV bis zur Grenze aus **29**. Die Suche an diesem Takt endet bei einem Rechenfehler oder sobald der Median der gemessenen Spannung nicht mehr sinkt. Dann prüft das Programm den letzten bestandenen Wert mit 10 mV Reserve erneut. Es geht dabei höchstens bis zur ursprünglichen Spannung. Die zusätzliche Reserve muss messbar sein. Diese Einstellungen sind experimentell.
 
    Fehlt ein VDDGFX-Wert oder ist er fehlerhaft, stoppt der Lauf. Schon ein einzelner Messwert mehr als 8 mV über dem Sollwert reicht für einen Abbruch. Beim Wechsel gilt kurzzeitig der höhere der beiden Maximalwerte. Unter Ziellast darf die Spannung höchstens 8 mV nach oben oder unten abweichen. Der Median des Takts darf höchstens 3 % unter dem Ziel liegen. Zwischen zwei Messungen liegen etwa 250 ms. Kürzere Spitzen können unentdeckt bleiben.
 4. Zum Schluss testet TT den Entwurf mindestens 15 Minuten mit wechselnder Last. Die beste WGP-Maske bestimmt den höchsten Takt. Unterhalb des Starttakts gelten die TT-Standardpunkte. Den Entwurf findest du unter `/var/lib/bc250-cu-autotest/state.draft.toml`. Die ursprüngliche TOML-Datei bleibt unangetastet. Nach einem normalen Testende stellt das Programm die Ausgangsmaske und TT wieder her.
@@ -832,7 +852,7 @@ In Beta 0.6 kommen die Gegenproben mit ausgeglichenen Shader Engines, die option
 
 Die Simulation mit zwei unterschiedlich ausgelasteten Shader Engines erreichte mit acht fehlerfreien zusätzlichen WGPs 40 CU. Ohne messbaren Gruppengewinn blieb sie bei 24 CU. Diese Zahlen sind keine Messungen an einer echten GPU.
 
-In **Beta 0.61** testet das Programm GPU-Takte bis 2000 MHz. Bei der Feinsuche ändert es die Spannung in Schritten von 5 mV. Die Vergleiche mit Vulkan und OpenGL zeigen, wie die GPU bei diesen Tests abschneidet. Die Bildrate in deinem Spiel kann anders ausfallen.
+In **Beta 0.62** testet das Programm standardmäßig bis 1600 MHz, mit manueller Einstellung bis 2000 MHz. Bei der Feinsuche ändert es die Spannung in Schritten von 5 mV. Die Vergleiche mit Vulkan und OpenGL zeigen, wie die GPU bei diesen Tests abschneidet. Die Bildrate in deinem Spiel kann anders ausfallen.
 
 Wenn du Strg+C drückst, wartet das Programm, bis alle Lastprozesse beendet sind. Eine Sperre verhindert, dass die CPU-Last danach verspätet startet. Während die GPU und TT auf die vorherigen Einstellungen zurückkehren, läuft die Temperaturüberwachung weiter.
 
@@ -881,7 +901,7 @@ GPU-Lauf simulieren und Bericht anzeigen
 **Beide Beispiele belasten deine Hardware.** Führe sie erst nach erfolgreicher Vorprüfung aus. Wähle den Befehl, den du brauchst. Der erste startet einen Volltest mit eigenen Taktstufen.
 
 ```bash
-./start.sh full --clocks 1500,1700,1850,2000 --cpu 85 --gpu 80
+./start.sh full --clocks 1500,1600 --cpu 82 --gpu 77
 ```
 
 Für den zweiten Befehl brauchst du eine geprüfte Maske. Damit testest du sie 60 Minuten lang.

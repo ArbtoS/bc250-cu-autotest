@@ -95,6 +95,30 @@ class BootTests(unittest.TestCase):
         boot.install(Mock(),True)
         self.cmd.return_value="inactive"
 
+    def test_choice_after_suite(self):
+        for answer in ("","0","25","27"):
+            with patch("builtins.input",return_value=answer),patch.object(boot,"install") as install, \
+                    patch.object(supervisor,"validated_live"),patch.object(main,"DE",True):
+                self.live.reset_mock()
+                main.after_suite(self.board,boot.STATE,(self.base,None))
+                if answer=="27":
+                    install.assert_called_once_with(main.confirm,True)
+                else:
+                    install.assert_not_called()
+                self.assertEqual(self.live.called,answer=="25")
+
+    def test_startup_warning_before_enable(self):
+        for de,word in ((True,"WARNUNG"),(False,"WARNING")):
+            output=io.StringIO()
+            with contextlib.redirect_stdout(output),patch.object(main,"DE",de), \
+                    patch("builtins.input",side_effect=["STOCK",""]),self.assertRaises(Stop):
+                boot.install(main.confirm,de)
+            self.assertIn(word,output.getvalue())
+            self.assertIn("systemd.mask="+boot.UNIT.name,output.getvalue())
+            self.assertFalse(boot.UNIT.exists())
+            self.assertFalse(boot.CONFIG.exists())
+            self.cmd.assert_not_called()
+
     def test_install_boot_remove(self):
         self.install()
         self.assertIn("Restart=no",boot.UNIT.read_text())

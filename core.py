@@ -6,7 +6,7 @@ import os
 import time
 from pathlib import Path
 
-VERSION = "Beta 0.61"
+VERSION = "Beta 0.62"
 MAX_GPU = 2000  # MHz, Obergrenze für Test und Freigabe auf allen Boards
 CLOCKS = [1500, 1600, 1700, 1850, MAX_GPU]
 FAIL_LIMIT = 3  # aufeinanderfolgende Rechenfehler, dann keine weitere Kombination starten

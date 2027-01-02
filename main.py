@@ -43,7 +43,7 @@ ACTIONS = {
     "unlock": ("Absturzsperre prüfen und quittieren", "Review and acknowledge crash lock"),
     "suite-install": ("Gesamtprofil beim Systemstart anwenden", "Apply combined profile at boot"),
     "suite-remove": ("Gesamtprofil stoppen und Autostart entfernen", "Stop combined profile and remove startup service"),
-    "limits": ("Obergrenzen einstellen", "Set test limits"),
+    "limits": ("Testprofil wählen oder Obergrenzen einstellen", "Choose a test profile or set limits"),
     "limits-reset": ("Obergrenzen auf Standard zurücksetzen", "Restore default limits"),
     "reset-all": ("Tuning zurücknehmen und Autostart entfernen", "Undo tuning and remove startup services")}
 
@@ -328,6 +328,23 @@ def reset_all(hw,sentinel,suiteboot):
              "24 CU confirmed. Saved limits are unchanged."))
 
 
+def after_suite(board,path,prepared):
+    """Erst nach erfolgreicher Rückstellung zwischen Sitzung und geprüftem Autostart wählen."""
+    import suiteboot
+    print(tr("25  Jetzt bis Strg+C verwenden    27  Beim Hochfahren starten    Enter  Zurück",
+             "25  Use now until Ctrl+C    27  Apply at boot    Enter  Back"))
+    answer=input(tr("Auswahl > ","Choose > ")).strip()
+    if answer=="27":
+        # Identische Prüfung, Warnung und Bestätigung wie beim direkten Aufruf.
+        suiteboot.install(confirm,DE)
+    elif answer in ("25",tr("JA","YES")):
+        supervisor.validated_live(board,path,prepared[0])
+        with supervisor.standards(board,prepared,"cpu-live") as chip:
+            supervisor.run_cpu(board,"cpu-live",path,prepared,None,chip)
+    elif answer not in ("","0"):
+        raise Stop(tr("Ungültige Auswahl.","Invalid selection."))
+
+
 def main():
     global DE
     parser=argparse.ArgumentParser()
@@ -527,11 +544,11 @@ def main():
     if cpu_action:
         args.action="all" if action=="suite" else "reference"
         plan=plan_for(args)
-        print(tr("Suchgrenzen","Search limits"),plan["bounds"])
+        print(bounds.describe(plan["bounds"],tr))
         plan["suite"]=action=="suite"
         board=hw.Board(plan)
-        print(tr("CPU-Experiment. Dauerhafter Hardwaredefekt möglich. CPU-Autostart nur über 27.",
-                 "Experimental CPU changes can permanently damage hardware. CPU startup only via 27."))
+        print(tr("CPU-Experiment. Dauerhafter Hardwaredefekt möglich. Autostart nur nach Bestätigung mit 27.",
+                 "Experimental CPU changes can permanently damage hardware. Startup requires confirmation in 27."))
         prepared=supervisor.prepare(board,action,hw.ROOT,DE)
         confirm(action)
         if action=="cpu-live":
@@ -542,12 +559,7 @@ def main():
         with supervisor.standards(board,prepared,action) as chip:
             supervisor.run_cpu(board,action,path,prepared,lambda:scan(path,board,plan),chip)
         if action=="suite" and sys.stdin.isatty():
-            answer=input(tr("Profil bis Strg+C verwenden? JA oder Enter fürs Menü > ",
-                            "Use profile until Ctrl+C? YES or Enter for menu > "))
-            if answer==tr("JA","YES"):
-                supervisor.validated_live(board,path,prepared[0])
-                with supervisor.standards(board,prepared,"cpu-live") as chip:
-                    supervisor.run_cpu(board,"cpu-live",path,prepared,None,chip)
+            after_suite(board,path,prepared)
         return
     saved = None
     if action in ("apply","persist","resume","accept-curve"):

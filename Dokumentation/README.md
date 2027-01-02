@@ -123,6 +123,23 @@ Ein WGP umfasst zwei Compute Units (CU). Die Maske legt die aktiven WGPs fest. T
 6. **Temperaturreserve** · Einzeltests stoppen bei 80 °C CPU oder 75 °C GPU, Mischlast und Überwachung bei 85 bzw. 80 °C. Vor Stufenwechseln mit Abkühlpause müssen beide Kanäle fünf Sekunden unter 75 bzw. 70 °C bleiben. Nach 180 Sekunden endet das Warten mit Abbruch. Die Abstände gelten relativ zu den eingestellten Grenzen. Bei schnellem Anstieg kann die Last früher enden.
 7. **Nur Menü 23** · Optionaler CPU-OC-Versuch in 25-MHz-Schritten bis 3600 MHz nach bestätigter Spannungsabsenkung. Die niedrigste bestandene Kurvenstufe erhält Reserve. Bei unzureichender Reserve entfällt OC. Die Alltagseinstellung bleibt eine Stufe unter dem besten OC-Ergebnis, mindestens beim Ausgangstakt der erfolgreichen Reihe.
 
+<details>
+<summary>Beta 0.5 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
+
+**Menü 24 genügt.** Plane mehrere Stunden ein. Die Restzeit ist eine Schätzung für die noch geplanten Lastphasen. Abkühlpausen, zusätzliche Masken, Vulkan-Prüfungen und Wiederholungen können den Lauf verlängern.
+
+1. Vor dem CPU-Langtest wechseln dreimal zwei Sekunden Pause mit sechs Sekunden verifizierter Last. Bei wenig CPU-Reserve sinkt die GPU-Stoppgrenze im separaten GPU-Test um bis zu 3 °C. Beide Sensoren bleiben aktiv. Der Manager verändert die Lüftersteuerung nicht.
+2. **CU-Erweiterung** beginnt bei 24 CU. Ein zusätzliches WGP entspricht zwei CU. Nur bestandene Einheiten kommen in die Gruppe. Der Manager vergleicht auch kleinere bestandene Masken. Für die Auswahl braucht jede Maske einen eigenen Langtest. Gegenproben prüfen den Beitrag der einzelnen WGPs.
+3. Der synthetische OpenGL-Test zeichnet 1920 × 1080 Pixel ohne Fenster und vergleicht Stichproben mit der CPU. Lange Stufen verwenden bis zu drei Messfenster. Verglichen wird mit 24 CU bei 1500 MHz unter der gleichen CPU-Einstellung. Die FPS gelten für diesen Shader. Spieleleistung und Stromverbrauch können abweichen. Bei bis zu 2 % Unterschied, bei Streuung oder wenig thermischer Reserve bis zu 5 %, hat mehr Abstand zur Temperaturgrenze Vorrang. Bei Gleichstand gewinnt der niedrigere Takt, danach die kleinere Maske.
+4. Bei höchstens 8 K Abstand zur Abschaltgrenze unter Mischlast oder bis zu 5 % Rückstand der nächsten niedrigeren geprüften Stufe folgt bei gleicher CU-Maske eine Gegenprobe. Sie benötigt einen eigenen bestandenen Dauerlauf und einen geprüften Kurvenpunkt. TT-Lastwechsel und Mischlast dauern jeweils mindestens 15 Minuten. Jeder Fehler sperrt die Kombifreigabe.
+5. Die Kurzansicht zeigt Eingangswerte, Empfehlung, synthetische Mehrleistung, Temperaturdifferenz der GPU-Tests und Reserven. Die TT-Angabe am Eingang ist die konfigurierte Obergrenze. **JA** startet das geprüfte Profil bis Strg+C. Enter führt zum Menü. **14** zeigt Details, **25** startet das Profil später nach erneuter Prüfung.
+
+**Verlauf und Neustart.** Lokale Dateien `history-*.json` speichern fehlgeschlagene Stufen je BIOS, PCI-Kennung und Werksmaske. Bei einer offenen Teststufe übernimmt **26** nach deiner Prüfung den unterbrochenen Punkt als Verdachtsfall. Die Automatik meidet auch riskantere Varianten. Ein Eintrag belegt keinen Hardwaredefekt. Nach hartem Stillstand gibt es keinen automatischen Wiederanlauf. Bei vergleichbarem Profil, System und Programmstand zeigt ein Folgelauf Änderungen an. Ab 5 °C Anstieg auch Raumtemperatur und Kühlung prüfen.
+
+Die Startprüfung überwacht bei bereits bestätigten GPU-Startprofilen aus dieser Version die ersten 60 Sekunden des Dienstes, darunter Sensoren, Kernel und gegebenenfalls die CU-Maske. **14** zeigt den letzten Startstatus. Nach einem Neustart prüft **25** das Kombiprofil zusätzlich mit einer Minute GPU-Last. Die Bootkennung unterscheidet keine Warm- und Kaltstarts. Die CPU wird beim Systemstart nie automatisch umgestellt. Ältere installierte Dienste bleiben unverändert.
+
+</details>
+
 **Auswertung.** Unter `/var/lib/bc250-cu-autotest` enthält `cpu-last.json` den Ablauf und `processor.json` die CPU-Freigabe. **25** prüft die Zuordnung erneut und aktiviert bei einem bestandenen Gesamtlauf auch den zugehörigen GPU-Entwurf. Mit `Strg+C` zurückstellen. Kein CPU-Autostart. Für die unabhängige GPU-Übernahme **8** verwenden. Bei einem abgestürzten Gesamtlauf erst die Ursache prüfen und nach Freigabe neu beginnen.
 
 </details>
@@ -197,7 +214,7 @@ Beende laufende Tests. Sichere benötigte Ergebnisse und schließe eine gewünsc
 
 ## Prüfstand · 01.01.2027
 
-Beta 0.43 ergänzt die Feinsuche ab 1000 mV und nimmt bei einem erkannten Rechenfehler das Undervolting einmal zurück. Profilerkennung und geprüfte Sicherung bleiben aktiv. Direktbefehle enden weiterhin nach einer Aktion. Berichte aus Beta 0.4 bleiben lesbar. Fortsetzen und Übernehmen erfordern dieselbe Programmversion wie der Test. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
+Beta 0.5 vergleicht CU-Masken nach Grafikleistung und Temperaturreserve. Menü 24 umfasst Lastwechsel, Fehlergedächtnis und die abschließende Gegenprobe bei Bedarf. Profilerkennung und geprüfte Sicherung bleiben aktiv. Direktbefehle enden weiterhin nach einer Aktion. Berichte aus Beta 0.4 bleiben lesbar. Fortsetzen und Übernehmen erfordern dieselbe Programmversion wie der Test. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
 
 </details>
 

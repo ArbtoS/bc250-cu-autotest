@@ -7,6 +7,8 @@ import threading
 import time
 import processor as cpu
 import baseline
+import gaming
+import curve
 from core import VERSION, Stop, Demo
 from safety import Watch
 from runs import save_json, stamp
@@ -14,16 +16,33 @@ from runs import save_json, stamp
 CPU_ACTIONS = ("cpu-uv","cpu-oc","suite","cpu-live")
 # Bei eigener CPU-Kurve die SMU-Bibliothek auch für den temporären Standardstart laden.
 PROFILE = "processor.json"
+BURSTS=3  # Kurze Wechsel zwischen Leerlauf und CPU-Last vor der Dauerprüfung
+BURST_SECONDS=6
+IDLE_SECONDS=2
+START_TEST=60  # Sekunden für die zusätzliche GPU-Prüfung nach Neustart
 
 
-def show(record):
+def boot_id():
+    """Die Bootkennung unterscheidet Neustarts, belegt aber keinen Netz-Aus-Zustand."""
+    from pathlib import Path
+    file=Path("/proc/sys/kernel/random/boot_id")
+    return file.read_text().strip() if file.exists() else None
+
+
+
+def show(record,details=False):
     print("CPU",record.get("action"),record.get("started"),record.get("status"))
+    if not details and record.get("gaming") and record.get("status")=="PASS":
+        gaming.summary(record)
+        print(gaming.tr("Messdetails über Menü 14","Measurement details in option 14"))
+        return
     for label,point in record.get("result",{}).items():
         print(f"{label}: {point['mhz']} MHz | scale {point['scale']} | VID max {point['vid']} mV")
     if record.get("uv_target_mv") and record.get("result"):
         target=record["uv_target_mv"]
         vid=record["result"]["minimum"]["vid"]
         print("CPU UV | VID max",vid,"≤" if vid<=target else ">",target,"mV")
+    gaming.summary(record)
     if record.get("thermal_backoff"):
         print("CPU °C backoff",[row["mhz"] for row in record["thermal_backoff"]])
     if record.get("fallback"):
@@ -93,6 +112,7 @@ def simulate(action,path,gpu_scan=None):
         if not gpu["finished"] or not gpu["hardware"].get("simulation") or not gpu.get("curve"):
             raise Stop("simulation GPU")
         data["mixed"]=Demo().test(dict(gpu["best"],phase="dynamic"),cpu.LONG)
+        gaming.describe(gpu,data,dict(entry_cu=24,entry_scale=0,entry_cpu=cpu.STOCK))
     save_json(path.with_suffix(".cpu.json"),data)
     show(data)
 
@@ -151,6 +171,12 @@ def standards(board, prepared, action=None):
                 raise Stop("STOP / rollback mismatch / 9")
         print("CPU config / CPUFreq / TT / GPU readback OK",flush=True)
     if action:
+        # Das Ergebnis erst freigeben, wenn auch außerhalb der Testmaske alle
+        # rücklesbaren Werte stimmen und der unabhängige Wächter beendet ist.
+        if not interrupted and getattr(board,"approval",None):
+            commit=board.approval
+            board.approval=None
+            commit()
         sentinel.finish()
     if interrupted:
         raise interrupted
@@ -208,7 +234,65 @@ def validated_live(board,path,base):
             raise Stop("GPU report changed")
         import linux
         linux.validated_draft(board,json.loads(path.read_text()),path)
+    if hasattr(board,"history"):
+        board.history.guard(daily)
     return data
+
+
+def refine(board,chip,record,path,data,save):
+    """Nur eine schon langzeitgeprüfte niedrigere Stufe bei identischer CU-Maske vergleichen."""
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    from core import Session, atomic, SOAK
+    best=record["best"]
+    limits=board.plan["limits"]
+    original=data["mixed"]["gpu"]
+    gap=gaming.headroom(original.get("peak"),limits)
+    chosen=record["curve"]["points"]
+    eligible=[r for r in record["results"].values()
+              if r["phase"]=="soak" and r["status"]=="PASS" and r["mask"]==best["mask"]
+              and r["mhz"]<best["mhz"] and str(r["mhz"]) in chosen and r["seconds"]>=SOAK["full"]]
+    if not eligible or gap is None:
+        return record
+    lower=max(eligible,key=lambda r:r["mhz"])
+    # Gleiche Leistung oder knapper Temperaturabstand rechtfertigen den Zusatzlauf.
+    ratio=lower["measurements"][0]["fps"]/best["measurements"][0]["fps"]
+    if gap>gaming.TIGHT and ratio<1-gaming.MAX_TIE:
+        return record
+    f=lower["mhz"]
+    points={int(k):v for k,v in chosen.items() if int(k)<=f}
+    draft=curve.render(curve.reference_raw(board),points)
+    print(gaming.tr("Gegenprobe","Cross-check"),lower["cu"],"CU",f,"MHz",flush=True)
+    gaming.eta(cpu.LONG+curve.DYNAMIC)
+    data["active"]=dict(phase="mixed",mhz=f,mask=lower["mask"],mv=points[f])
+    save()
+    # Der bisherige Entwurf bleibt unberührt, bis beide Zusatzprüfungen erfolgreich sind.
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        other=Path(tmp)/path.name
+        save_json(other,record)
+        session=Session(other,board)
+        alt=session.data
+        alt["best"]=lower
+        board.watch.cooldown()
+        board.watch.phase("single")
+        if not curve.probe(session,f,points[f],"dynamic",curve.DYNAMIC,draft):
+            raise Stop("GPU mixed verification")
+        alt["curve"].update(points={str(k):v for k,v in points.items()},sha256=hashlib.sha256(draft).hexdigest())
+        atomic(other.with_suffix(".draft.toml"),draft)
+        board.watch.cooldown()
+        board.watch.phase("mixed")
+        result=mixed(board,chip,alt,other)
+        options=[dict(row,measurements=[measurement]) for row,measurement in
+                 ((best,original),(lower,result["gpu"]))]
+        winner=gaming.rank(options,limits)
+        data["comparison"]=[dict(mhz=r["mhz"],fps=r["measurements"][0]["fps"],
+                                 peak=r["measurements"][0]["peak"]) for r in options]
+        if winner is options[1]:
+            data["mixed"]=result
+            atomic(path.with_suffix(".draft.toml"),draft)
+            save_json(path,alt)
+            return alt
+    return record
 
 
 def run_cpu(board, action, path, prepared, gpu_scan, chip):
@@ -224,11 +308,19 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
     else:
         save_json(file,dict(status="PENDING"))
     data=dict(uv_target_mv=cpu.UV_TARGET,action=action,source=signature,started=stamp(),status="PENDING",steps=[])
+    data["boot"]=boot_id()
+    memory=getattr(board,"history",None)
     event=path.parent/"cpu-last.json"
     def save():
         save_json(event,data)
     def test(f,s,phase,seconds):
         row=dict(mhz=f,scale=s,phase=phase,seconds=seconds)
+        if memory and memory.blocked(row):
+            if phase in ("uv","oc") and not live:
+                data["fallback"]=dict(row,reason="history")
+                save()
+                return None
+            memory.guard(row)
         data["active"]=row
         save()
         print("CPU",phase,f,"MHz / scale",s,flush=True)
@@ -238,12 +330,25 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
         if phase!="reference" or f<cpu.STOCK:
             chip.change(row)
         try:
-            row["vid"]=chip.load(row,seconds)
+            if phase=="daily" and hasattr(board,"cursor"):
+                row["bursts"]=[]
+                cursor=board.cursor()
+                for _ in range(BURSTS):
+                    board.watch.done.wait(IDLE_SECONDS)
+                    board.watch.check()
+                    board.guard()
+                    board.journal(cursor,row)
+                    row["bursts"].append(chip.load(row,BURST_SECONDS))
+                    save()
+                board.journal(cursor,row)
+            row["vid"]=max([chip.load(row,seconds),*row.get("bursts",[])])
         except cpu.Unstable as exc:
             # Nur ein klarer Lastfehler erlaubt den Rückschritt. Bei MCE, Timeout
             # oder Sensorausfall den kompletten Ablauf beenden.
             if (live or phase not in ("uv","oc","reserve","daily")
                     or data.get("fallback") or (phase=="daily" and f>cpu.STOCK)):
+                if memory:
+                    memory.record(row,"verification")
                 raise
             if phase=="oc":
                 chip.restore()
@@ -252,6 +357,8 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
                 # zwischen Fehler und Reserveprüfung zu laden. Taktgrenze beibehalten.
                 previous=data["steps"][-1]["scale"] if phase=="uv" else s
                 chip.change(dict(mhz=f,scale=min(0,previous+cpu.MARGIN)))
+            if memory:
+                memory.record(row,"verification")
             data["fallback"]=dict(row,reason=str(exc))
             save()
             return None
@@ -303,11 +410,30 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
                 record=json.loads(path.read_text())
                 draft=linux.validated_draft(board,record,path)
                 board.watch.cooldown()
+                best=record["best"]
+                gpu_point=dict(phase="dynamic",mhz=best["mhz"],mask=best["mask"],
+                               extra=best["extra"],mv=dict(curve.points(draft))[best["mhz"]])
+                if memory:
+                    memory.guard(gpu_point)
+                data["active"]=gpu_point
+                save()
                 board.dynamic(draft)
-                board.set(record["best"]["mask"])
-                board.check(record["best"]["mask"])
+                board.set(best["mask"])
+                board.check(best["mask"])
+                if data["boot"] and previous.get("boot")!=data["boot"]:
+                    board.checkpoint=save
+                    data["restart"]=board.test(gpu_point,START_TEST)
+                    if data["restart"]["errors"]:
+                        if memory:
+                            memory.record(gpu_point,"restart")
+                        raise Stop("GPU restart verification")
+                    board.check(best["mask"])
+                    board.guard()
+                    save()
             board.watch.phase("live")
             data["result"]=saved
+            if previous.get("gaming"):
+                data["gaming"]=previous["gaming"]
             data["active"]=daily
             save()
             print("CPU live · Strg+C / Ctrl+C",flush=True)
@@ -324,6 +450,8 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
             except KeyboardInterrupt:
                 data["active"]=None
         else:
+            if action=="suite":
+                gaming.eta(gaming.estimate(board.plan,board.plan["clocks"])+cpu.LONG+cpu.SHORT*20)
             data["result"]=cpu.search(dict(scale=0),action=="cpu-oc",test,lower)
             if action=="suite":
                 print("CPU UV",data["result"]["daily"],flush=True)
@@ -332,16 +460,26 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
                 save()
                 board.watch.cooldown()
                 board.check_stock()
+                board.plan["cpu_gap"]=gaming.headroom(watch.stats.get("phases",{}).get("single"),board.plan["limits"])
+                watch.adapt(board.plan["cpu_gap"])
                 gpu_scan()
                 record=json.loads(path.read_text())
                 board.check_stock()
                 board.clock(cpu.GPU_START)
-                data["active"]=dict(phase="mixed")
+                best=record["best"]
+                data["active"]=dict(phase="mixed",mhz=best["mhz"],mask=best["mask"],
+                                    mv=record["curve"]["points"][str(best["mhz"])])
                 save()
                 chip.daily=data["result"]["daily"]
                 board.watch.cooldown()
                 board.watch.phase("mixed")
+                gaming.eta(cpu.LONG)
+                if memory:
+                    memory.guard(data["active"])
                 data["mixed"]=mixed(board,chip,record,path)
+                record=refine(board,chip,record,path,data,save)
+                gaming.describe(record,data,dict(entry_cu=getattr(board,"entry_cu",24),entry_cpu=base["mhz"],
+                                  entry_scale=base["scale"],entry_gpu=max(f for f,v in curve.points(board.raw))))
                 data["gpu_hash"]=hashlib.sha256(path.read_bytes()).hexdigest()
                 data["active"]=None
         board.watch.cpu_reader=None
@@ -350,11 +488,25 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
         board.watch.check()
         data["status"]="PASS"
         if not live:
-            save_json(file,data)
+            def approve():
+                if memory and "gaming" in data:
+                    memory.compare(data,record)
+                data["status"]="PASS"
+                save_json(file,data)
+                save()
+                show(data)
+            if getattr(board,"defer_approval",False):
+                data["status"]="PENDING"
+                board.approval=approve
+            else:
+                approve()
     except BaseException as exc:
+        if memory and str(exc).startswith(("CRASH","SUSPECT kernel","TIMEOUT","GPU mixed verification","CPU stress-ng")):
+            memory.record(data.get("active"),str(exc))
         data.update(error=str(exc) or type(exc).__name__,status="STOP")
         save_json(file,dict(status="STOP"))
         raise
     finally:
         save()
-        show(data)
+        if live or data["status"]=="STOP":
+            show(data)

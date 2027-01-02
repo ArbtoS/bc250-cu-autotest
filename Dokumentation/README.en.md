@@ -121,6 +121,23 @@ Each WGP contains two compute units (CUs). The mask selects active WGPs. TT mean
 6. **Headroom** · Single tests stop at CPU 80 °C or GPU 75 °C. Mixed and monitored operation stop at 85 and 80 °C respectively. Before stages requiring cooldown, both readings must stay below 75 and 70 °C for five seconds. The cooldown timeout is 180 seconds. Margins track custom limits. A rapid temperature rise can stop the load sooner.
 7. **Option 23 only** · Optional CPU overclocking in 25 MHz steps up to 3600 MHz following a verified voltage reduction. Insufficient headroom skips OC. The daily clock is one step below the best OC result, bounded by the successful baseline.
 
+<details>
+<summary>Beta 0.5 · How the complete run selects a gaming profile</summary>
+
+**Choose 24.** Allow several hours. Remaining time estimates planned load phases. Cooldowns, additional masks, Vulkan verification and retries can extend the run.
+
+1. Before CPU endurance testing, three cycles alternate two seconds at rest with six seconds of verified load. Limited CPU headroom lowers the GPU-only stop threshold by up to 3 °C. Both sensors remain active. Fan control stays independent.
+2. **CU expansion** starts at 24 CUs. Each extra WGP adds two CUs. Only passing units enter the group. Smaller passing masks also compete. Each candidate needs its own endurance test. Control runs check individual WGP contributions.
+3. A synthetic offscreen OpenGL test renders 1920 × 1080 frames with CPU pixel checks. Long stages use up to three sampling windows. The reference uses 24 CUs at 1500 MHz with the same CPU setting. FPS describe this shader. Game performance and power consumption can differ. Within 2 %, or up to 5 % with noise or limited thermal headroom, prefer more thermal margin. Remaining ties favor lower clocks and then fewer CUs.
+4. With at most 8 K of mixed-load headroom or a gap of at most 5 % to the next lower proven stage, the manager cross-checks that stage with the same mask if it passed endurance and has a verified curve point. Dynamic TT and mixed tests each run for at least 15 minutes. Any failure blocks combined approval.
+5. The summary shows initial settings, the recommendation, synthetic performance change, GPU test temperature differences and margins. Initial TT frequency is the configured ceiling. **YES** runs the verified profile until Ctrl+C. Enter returns to the menu. **14** shows details. **25** rechecks the profile for later use.
+
+**History and restart.** Local `history-*.json` files retain failed points by BIOS, PCI ID and factory mask. After investigation, **26** records an unfinished test point as suspect. Automatic runs also avoid more aggressive variants. An entry does not prove a hardware defect. Hard freezes cannot trigger automatic recovery. Comparable runs with the same profile, system and version show changes. Check ambient temperature and cooling if peaks rise by 5 °C or more.
+
+For approved persistent GPU profiles installed with this version, the first 60 seconds of service startup check sensors, kernel and any applied CU mask. **14** shows the last startup status. After reboot, **25** adds a one-minute GPU load check for combined profiles. Boot IDs cannot distinguish warm and cold starts. CPU tuning never starts automatically at boot. Previously installed services remain unchanged.
+
+</details>
+
 **Results.** Under `/var/lib/bc250-cu-autotest`, `cpu-last.json` records the run and `processor.json` holds CPU approval. **25** rechecks the match and includes the GPU draft for a passed combined run. Use `Ctrl+C` to restore. No CPU autostart. Use **8** for independent GPU adoption. After a combined run crashes, investigate before unlocking and restarting.
 
 </details>
@@ -195,7 +212,7 @@ Finish running tests and any planned resume before changing versions. Save resul
 
 ## Validation · 01.01.2027
 
-Beta 0.43 adds fine steps from 1000 mV and one automatic UV backoff after a detected verification failure. Profile detection and backup verification remain active. Direct commands still run once. Beta 0.4 reports remain readable. Resuming or applying results requires the same program version as the test. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
+Beta 0.5 compares CU masks by raster performance and thermal headroom. Option 24 adds load transitions, history and a final cross-check when needed. Profile detection and backup verification remain active. Direct commands still run once. Beta 0.4 reports remain readable. Resuming or applying results requires the same program version as the test. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
 
 </details>
 

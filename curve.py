@@ -111,6 +111,10 @@ def probe(session, mhz, mv, phase, seconds, draft=None):
     from runs import stamp,incident
     row=dict(key=key,started=stamp(),phase=phase,mhz=mhz,mv=mv,mask=best["mask"],extra=best["extra"],
              seconds=seconds,status="SUSPECT",measurements=[])
+    if phase=="search" and hasattr(hw,"history") and hw.history.blocked(row):
+        history[key]=dict(row,reason="history")
+        session.save()
+        return False
     session.begin(row)
     print(f"{phase} | {mhz} MHz | {mv} mV | {seconds} s",flush=True)
     try:
@@ -132,6 +136,8 @@ def probe(session, mhz, mv, phase, seconds, draft=None):
             row["status"]="PASS"
         else:
             row["reason"]="verification"
+            if hasattr(hw,"history"):
+                hw.history.record(row,"verification")
     except BaseException as exc:
         row["reason"]=str(exc) or type(exc).__name__
         incident(session,row,row["reason"])

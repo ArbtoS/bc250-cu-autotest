@@ -182,7 +182,8 @@ def scan(path, hw, plan):
         runs.remember(session)
     finally:
         output = report(session.data)
-        print(output)
+        if not session.plan.get("suite") or not session.data["finished"]:
+            print(output)
         if not isinstance(hw,Demo):
             atomic(path.with_suffix(".txt"),output.encode())
 
@@ -263,6 +264,8 @@ def main():
     args=parser.parse_args()
     if args.lang:
         DE=args.lang=="de"
+    import gaming
+    gaming.DE=DE
     if args.wgp and args.action!="single":
         raise Stop("single SE.SH.WGP")
     if args.action=="tune":
@@ -332,6 +335,11 @@ def main():
     import sentinel
     action=args.action
     if action in ("last","report","unlock"):
+        for name in ("boot","curve"):
+            proof=hw.ROOT/(name+"-check.json")
+            if proof.exists():
+                item=json.loads(proof.read_text())
+                print(tr("Letzte Startprüfung","Last startup check"),name,item["start"],item["status"])
         if (hw.ROOT/"last-backup.json").exists():
             print("Backup",hw.ROOT/"Sicherungen"/json.loads((hw.ROOT/"last-backup.json").read_text())["folder"])
         for marker in (sentinel.PENDING,sentinel.FAULT,hw.MARK,hw.ROOT/"live-pending",hw.ROOT/"curve-pending"):
@@ -352,6 +360,8 @@ def main():
             if rec["before"]!=board.info["toml"]:
                 raise Stop("TT / 11")
             sentinel.remove_curve_watch()
+        from history import History
+        History(hw.ROOT,board.info).interrupted(hw.ROOT)
         archive=hw.ROOT/("blocked-"+str(time.time_ns()))
         archive.mkdir(mode=0o700)
         for item in (path.with_suffix(".verified.json"),hw.ROOT/"processor.json",path,
@@ -361,7 +371,7 @@ def main():
                 item.rename(archive/item.name)
         return
     if action in ("last","report") and (hw.ROOT/"cpu-last.json").exists():
-        supervisor.show(json.loads((hw.ROOT/"cpu-last.json").read_text()))
+        supervisor.show(json.loads((hw.ROOT/"cpu-last.json").read_text()),details=True)
         if not path.exists():
             return
     if action=="last":
@@ -410,8 +420,18 @@ def main():
         confirm(action)
         if action=="cpu-live":
             supervisor.validated_live(board,path,prepared[0])
+        board.defer_approval=True
+        if action=="suite":
+            board.entry_cu=2*sum(x.bit_count() for x in board.original[:4])
         with supervisor.standards(board,prepared,action) as chip:
             supervisor.run_cpu(board,action,path,prepared,lambda:scan(path,board,plan),chip)
+        if action=="suite" and sys.stdin.isatty():
+            answer=input(tr("Profil bis Strg+C verwenden? JA oder Enter fürs Menü > ",
+                            "Use profile until Ctrl+C? YES or Enter for menu > "))
+            if answer==tr("JA","YES"):
+                supervisor.validated_live(board,path,prepared[0])
+                with supervisor.standards(board,prepared,"cpu-live") as chip:
+                    supervisor.run_cpu(board,"cpu-live",path,prepared,None,chip)
         return
     saved = None
     if action in ("apply","persist","resume","accept-curve"):
@@ -471,6 +491,8 @@ def main():
     if action in ("apply","persist","accept-curve"):
         print(report(saved))
         best=saved["best"]
+        if best:
+            board.history.guard(dict(best,mv=(saved.get("curve") or {}).get("points",{}).get(str(best["mhz"]),9999)))
         if action=="accept-curve":
             board.check_stock()
             if sentinel.CURVE_UNIT.exists() or sentinel.CURVE_UNIT.is_symlink():

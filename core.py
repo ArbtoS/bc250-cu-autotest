@@ -5,7 +5,7 @@ import os
 import time
 from pathlib import Path
 
-VERSION = "Beta 0.43"
+VERSION = "Beta 0.5"
 CLOCKS = [1500, 1600, 1700, 1850, 2000]
 FAIL_LIMIT = 3  # aufeinanderfolgende Rechenfehler, dann keine weitere Kombination starten
 LIMITS = [90, 85]  # CPU und GPU Edge in °C
@@ -83,6 +83,8 @@ class Session:
     def begin(self,row):
         """Vor der Umschaltung Messung und Ziel getrennt für die Absturzdiagnose sichern."""
         from runs import stamp
+        if hasattr(self.hw,"history"):
+            self.hw.history.guard(row)
         if hasattr(self.hw,"sample"):
             row["last_sample"]=self.hw.sample()
             row["sample_time"]=stamp()
@@ -129,6 +131,11 @@ class Session:
         if self.plan.get("tune"):
             from curve import baseline,reference_raw
             row["mv"]=baseline(reference_raw(self.hw),mhz)
+        if hasattr(self.hw,"history") and self.hw.history.blocked(row):
+            row.update(status="SKIP",reason="history")
+            self.rows[key]=row
+            self.save()
+            return row
         self.begin(row)
         start = time.monotonic()
         switched = False
@@ -142,6 +149,8 @@ class Session:
             row["measurements"].append(result)
             if result["errors"]:
                 row.update(status="FAIL", reason="verification")
+                if hasattr(self.hw,"history"):
+                    self.hw.history.record(row,"verification")
                 self.failures+=1
                 if self.failures>=FAIL_LIMIT:
                     raise Stop("repeated verification errors")
@@ -156,6 +165,8 @@ class Session:
             status = str(exc).split(" ")[0]
             row.update(status=status if status in ("TIMEOUT", "THERMAL", "CRASH") else "SUSPECT",
                        reason=str(exc) or type(exc).__name__)
+            if hasattr(self.hw,"history") and status in ("TIMEOUT","CRASH","SUSPECT"):
+                self.hw.history.record(row,status)
             incident(self,row,row["reason"])
             raise
         finally:
@@ -255,7 +266,10 @@ class Session:
         if self.plan.get("total") and not hasattr(self.hw,"standard"):
             from runs import isolated
             isolated(self,precheck=True)
-        for mhz in clocks:
+        for index,mhz in enumerate(clocks):
+            if self.plan.get("suite"):
+                import gaming
+                gaming.eta(gaming.estimate(self.plan,clocks[index:]))
             self.hw.guard()
             if hasattr(self.hw,"standard") and mhz!=clocks[0]:
                 self.hw.watch.cooldown()
@@ -289,6 +303,9 @@ class Session:
                 self.save()
                 break
             reference = ref["measurements"][0]
+            if self.plan.get("suite") and mhz==1500:
+                if self.trial("soak",mhz,[],reference)["status"]!="PASS":
+                    raise Stop("24 CU baseline soak")
             # Nach hartem Abbruch kein automatischer Neuversuch mit höherem Takt.
             blocked = {n for r in self.rows.values()
                        if r.get("interrupted") or r["status"] in ("CRASH","TIMEOUT")
@@ -338,7 +355,10 @@ class Session:
                     # Höhere Stufen dürfen nur bereits gemeinsam bestandene WGPs verwenden.
                     candidates=list(subset)
                     best = self.data["best"]
-                    if not best or (final["cu"], mhz) > (best["cu"], best["mhz"]):
+                    if self.plan.get("suite"):
+                        from gaming import select
+                        select(self,final,reference)
+                    elif not best or (final["cu"], mhz) > (best["cu"], best["mhz"]):
                         self.data["best"] = final
                     break
                 else:
@@ -394,4 +414,5 @@ class Demo:
             from curve import baseline,reference_raw
             return dict(errors=int(row["mv"]<=baseline(self.raw,row["mhz"])-30))
         extra = row["extra"]
-        return dict(rate=120+10*len(extra), mad=0, errors=int({"0.0.3","0.0.4"} <= set(extra)))
+        return dict(rate=120+10*len(extra), mad=0,noise=0,
+                    fps=(120+10*len(extra))*row.get("mhz",1500)/1500, errors=int({"0.0.3","0.0.4"} <= set(extra)))

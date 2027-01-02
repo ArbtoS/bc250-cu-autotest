@@ -256,6 +256,8 @@ class Board:
                          packages=run("rpm","-q","mesa-vulkan-drivers","libdrm","vulkan-loader"),
                          umr=hashlib.sha256(Path(shutil.which("umr")).read_bytes()).hexdigest(),
                          governor=run("systemctl","show",TT,"-p","FragmentPath","--value"))
+        from history import History
+        self.history=History(ROOT,self.info)
         self.guard()
         run("gcc","-x","c","/dev/null","-shared","-lvulkan","-o","/dev/null")
         for name in SOURCES:
@@ -458,6 +460,7 @@ class Board:
         start = time.monotonic()
         samples, rates, deviations = [], [], []
         errors = 0
+        frames=[]
         while True:
             if row["phase"]=="dynamic":
                 # Echte Lastwechsel bei laufendem Governor erzwingen und nachweisen.
@@ -487,6 +490,19 @@ class Board:
             rates.append(result["rate"])
             deviations.append(result["mad"])
             errors+=result["errors"]
+            # Bei langer Mischlast früh, nach einem Drittel und nach zwei Dritteln
+            # messen. Am Ende des letzten Vulkan-Blocks wäre die CPU schon im Leerlauf.
+            if (not errors and self.plan.get("suite") and row["phase"] in
+                    ("reference","single","group","control","soak","dynamic")
+                    and len(frames)<(3 if duration>=900 else 1)
+                    and time.monotonic()-start>=duration*len(frames)/3):
+                from gaming import FRAME_SECONDS
+                raster=self.child(["python3","-I",str(Path("load.py").resolve()),str(FRAME_SECONDS),"raster"],
+                                  FRAME_SECONDS+20,row,cursor,samples)
+                frame=json.loads(raster.splitlines()[-1])
+                errors+=frame["errors"]
+                if not errors:
+                    frames.append(frame)
             for name in list(SOURCES)[1:]:
                 if errors:
                     break
@@ -499,9 +515,14 @@ class Board:
                 errors+=verify(text)
             if errors or time.monotonic()-start>=duration:
                 break
+        graphics={}
+        if frames:
+            fps=statistics.median(r["fps"] for r in frames)
+            graphics=dict(fps=fps,noise=max(statistics.median(abs(r["fps"]-fps) for r in frames),
+                          statistics.median(r["noise"] for r in frames)),frame_runs=len(frames))
         peaks={k:max((s[k] for s in samples if s[k] is not None),default=None) for k in samples[0]}
         return dict(rate=statistics.median(rates),mad=max(deviations),errors=errors,
-                    peak=peaks,renderer=result["renderer"],blocks=len(rates))
+                    peak=peaks,renderer=result["renderer"],blocks=len(rates),**graphics)
 
 
 # Separater Boot-Dienst. Ein Startabbruch hinterlässt die dauerhafte Sperrdatei.

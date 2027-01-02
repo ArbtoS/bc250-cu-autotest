@@ -70,6 +70,18 @@ class Watch:
         self.window=(name,ceilings)
         print(f"{name} · CPU Tctl < {ceilings[0]} °C | GPU Edge < {ceilings[1]} °C",flush=True)
 
+    def adapt(self,cpu_gap):
+        """Fehlt der CPU Reserve, die GPU-Suche um bis zu drei Kelvin früher stoppen."""
+        if cpu_gap is None:
+            return
+        extra=min(3,max(0,MARGINS["single"]+3-cpu_gap))
+        if extra:
+            limits=self.board.plan["limits"]
+            ceilings=(limits[0]-MARGINS["single"],limits[1]-MARGINS["single"]-extra)
+            self.stats["phases"]["gpu"]=dict(limits=ceilings,cpu=0,gpu=0)
+            self.window=("gpu",ceilings)
+            print("GPU Edge <",ceilings[1],"°C | CPU Tctl <",ceilings[0],"°C",flush=True)
+
     def cooldown(self):
         """Kein Lastwechsel, bis beide Kanäle fünf Sekunden unter der Freigabe bleiben."""
         started=time.monotonic()

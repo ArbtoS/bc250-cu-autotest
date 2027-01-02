@@ -124,7 +124,7 @@ Ein WGP umfasst zwei Compute Units (CU). Die Maske legt die aktiven WGPs fest. T
 7. **Nur Menü 23** · Optionaler CPU-OC-Versuch in 25-MHz-Schritten bis 3600 MHz nach bestätigter Spannungsabsenkung. Die niedrigste bestandene Kurvenstufe erhält Reserve. Bei unzureichender Reserve entfällt OC. Die Alltagseinstellung bleibt eine Stufe unter dem besten OC-Ergebnis, mindestens beim Ausgangstakt der erfolgreichen Reihe.
 
 <details>
-<summary>Beta 0.5 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
+<summary>Beta 0.51 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
 
 **Menü 24 genügt.** Plane mehrere Stunden ein. Die Restzeit ist eine Schätzung für die noch geplanten Lastphasen. Abkühlpausen, zusätzliche Masken, Vulkan-Prüfungen und Wiederholungen können den Lauf verlängern.
 
@@ -212,9 +212,13 @@ Vor der Deinstallation **18**, **16** und bei übernommener Kurve **11** verwend
 
 Beende laufende Tests. Sichere benötigte Ergebnisse und schließe eine gewünschte Fortsetzung vor dem Versionswechsel ab. Führe im Projektordner `git pull --ff-only` aus. Öffne danach `./start.sh` und prüfe die Version sowie die Punkte 2 und 1 erneut.
 
-## Prüfstand · 01.01.2027
+## Prüfstand · 02.01.2027
 
-Beta 0.5 vergleicht CU-Masken nach Grafikleistung und Temperaturreserve. Menü 24 umfasst Lastwechsel, Fehlergedächtnis und die abschließende Gegenprobe bei Bedarf. Profilerkennung und geprüfte Sicherung bleiben aktiv. Direktbefehle enden weiterhin nach einer Aktion. Berichte aus Beta 0.4 bleiben lesbar. Fortsetzen und Übernehmen erfordern dieselbe Programmversion wie der Test. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
+**Sicherheitsupdate Beta 0.51** · Bei Strg+C wartet der Manager auf das Ende der Lastprozesse. Nach einem Stopp verhindert die Startsperre eine verspätete CPU-Last. Die Temperaturprüfung bleibt bei der GPU- und TT-Rückstellung aktiv. Ein VID-Lesefehler verhindert die Rückstellung der Linux-Taktgrenzen nicht mehr. Scheitert dagegen das Schreiben der CPU-Kurve, bleibt die niedrigere Taktgrenze bis zur Klärung bestehen. Bei ausgefallenen Sensoren fehlt der Temperaturnachweis. Nach einer Sperre zuerst **9** prüfen. Ein Systemstillstand kann die Rückstellung verhindern.
+
+Menü **10** richtet vor dem Schreiben der eigenen Kurve den Dienst `bc250-autotest-recover.service` ein. TT benötigt diesen Dienst bei jedem Start. Er prüft die Sicherung und stellt bei unterbrochener Installation nur den unveränderten eigenen Entwurf zurück. Bei fehlgeschlagener Vorprüfung kann TT nicht starten. Keine Last starten und die Sicherung prüfen. **11** entfernt die Schutzdienste erst nach geprüfter Rücknahme.
+
+**Nach dem Update** · Bereits installierte Dienste verwenden weiterhin ihre alte Programmkopie. Für die neuen Schutzfunktionen diese nach der bestehenden Anleitung entfernen und mit frisch geprüften Ergebnissen erneut einrichten. Profilerkennung und geprüfte Sicherung bleiben aktiv. Direktbefehle enden weiterhin nach einer Aktion. Berichte aus Beta 0.4 bleiben lesbar. Fortsetzen und Übernehmen erfordern dieselbe Programmversion wie der Test. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
 
 </details>
 

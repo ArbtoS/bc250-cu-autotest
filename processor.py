@@ -5,8 +5,7 @@ import importlib.util
 import os
 import re
 from pathlib import Path
-import signal
-import subprocess
+from safety import uninterrupted
 import sys
 import time
 import urllib.request
@@ -176,7 +175,7 @@ class Processor:
             raise Stop("CPU range")
         self.board.guard()
         if f<STOCK:
-            self.cap.set(f)
+            self.cap.set(f,curve_active=self.dirty)
         elif self.cap.last:
             raise Stop("CPUFreq cap still active")
         self.dirty=True
@@ -196,13 +195,22 @@ class Processor:
 
     def restore(self):
         """Nur selbst geänderte Felder zurücksetzen. Bei unklarem Boost keine VID erhöhen."""
-        if self.dirty:
+        with uninterrupted():
+            if not self.dirty:
+                self.cap.restore()
+                return
+            # Eine für den niedrigen Takt gewählte Kurve darf bei Schreibfehler
+            # niemals durch Aufheben der CPUFreq-Grenze höher takten.
             self.stock_boost()
             self.smu.q3_0x50_scale_f_vid_curve(self.base["scale"])
             self.smu.disable_extra_cpu_gpu_voltage(self.base["profile"]!="stock")
-            self.sample()
-            self.dirty=False
-        self.cap.restore()
+            try:
+                self.sample()
+                self.dirty=False
+            finally:
+                # Ein reiner Lesefehler nach den bestätigten Schreibaufrufen
+                # darf die Wiederherstellung der Linux-Policies nicht verhindern.
+                self.cap.restore()
 
     def sample(self):
         vid=self.smu.q3_0x36_get_current_cpu_voltage()
@@ -213,16 +221,17 @@ class Processor:
     def load(self,point,seconds):
         """stress-ng als Desktop-Benutzer. Auch Mischlast überwacht beide Temperaturkanäle."""
         b=self.board
+        watch=b.watch
+        if not watch:
+            raise Stop("CPU watch")
+        watch.check()
         cursor=b.cursor()
         u=b.user
         cmd=["/usr/bin/stress-ng","--cpu","0","--cpu-method","all","--verify","--timeout",str(seconds)+"s"]
-        proc=subprocess.Popen(cmd,user=u.pw_uid,group=u.pw_gid,extra_groups=[],start_new_session=True,
-                              cwd=u.pw_dir,env={"PATH":"/usr/bin:/bin","LANG":"C"})
-        b.watch.cpu_warm.clear()
-        b.watch.cpu_process=proc
-        started=last=time.monotonic()
-        values=[]
-        try:
+        with watch.workload("cpu_process",cmd,user=u.pw_uid,group=u.pw_gid,extra_groups=[],
+                            cwd=u.pw_dir,env={"PATH":"/usr/bin:/bin","LANG":"C"}) as proc:
+            started=last=time.monotonic()
+            values=[]
             while proc.poll() is None:
                 b.watch.check()
                 now=time.monotonic()
@@ -254,14 +263,6 @@ class Processor:
             if not values or time.monotonic()-started<seconds-1 or proc.returncode:
                 raise Stop(f"stress-ng {proc.returncode}")
             return max(values)
-        finally:
-            if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid,signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-            proc.wait(timeout=5)
-            b.watch.cpu_process=None
 
 
 def search(base, oc, test, lower=None):

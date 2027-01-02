@@ -8,7 +8,6 @@ if sys.platform=="linux":
     import pwd
 import re
 import shutil
-import signal
 import statistics
 import subprocess as sp
 import tempfile
@@ -20,7 +19,7 @@ from operator import or_
 from pathlib import Path
 from core import atomic, Stop, VERSION, mask
 from curve import standard_curve, reference_raw, DEPTH, READBACK, baseline, points, render
-from safety import Watch
+from safety import Watch, protected_change
 from runs import stamp
 
 ROOT = Path("/var/lib/bc250-cu-autotest")
@@ -413,13 +412,12 @@ class Board:
         user = self.user
         env = dict(PATH="/usr/bin:/bin",HOME=user.pw_dir,EGL_PLATFORM="surfaceless",LANG="C")
         with tempfile.TemporaryFile() as output:
-            process = sp.Popen(args,stdout=output,stderr=sp.STDOUT,start_new_session=True,
-                               user=user.pw_uid,group=user.pw_gid,extra_groups=os.getgrouplist(user.pw_name,user.pw_gid),
-                               env=env,cwd=user.pw_dir)
-            self.watch.process=process
-            start = last = time.monotonic()
-            displayed=start-DISPLAY
-            try:
+            with self.watch.workload("process",args,stdout=output,stderr=sp.STDOUT,
+                                     user=user.pw_uid,group=user.pw_gid,
+                                     extra_groups=os.getgrouplist(user.pw_name,user.pw_gid),
+                                     env=env,cwd=user.pw_dir) as process:
+                start = last = time.monotonic()
+                displayed=start-DISPLAY
                 while process.poll() is None:
                     self.watch.check()
                     now = time.monotonic()
@@ -440,11 +438,6 @@ class Board:
                         self.journal(cursor,row)
                         last=now
                     time.sleep(POLL)
-            finally:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait(timeout=5)
-                self.watch.process=None
             self.watch.check()
             self.journal(cursor,row)
             output.seek(0)
@@ -536,13 +529,26 @@ def maximum(raw):
 
 
 def apply(board,target):
-    """Manueller Live-Wechsel mit gesichertem Rückfallstand."""
-    atomic(ROOT/"live.json",json.dumps(dict(before=board.original,target=target)).encode())
-    try:
-        board.set(target)
+    """Menü 16 darf nie eine frühere, erweiterte Maske reaktivieren."""
+    if target!=board.base:
+        raise Stop("24 CU only")
+    if board.original[:4]==target:
         board.check(target)
-    except BaseException:
-        board.restore()
+        print("OK SPI",target)
+        return
+    board.cpu_path,board.gpu_path=channels()
+    atomic(ROOT/"live.json",json.dumps(dict(before=board.original,target=target)).encode())
+    from sentinel import block
+    try:
+        # Rücknahme auch bei Übertemperatur versuchen, jedoch keine Freigabe
+        # nach ungültiger Messung oder nicht bestätigter Werksmaske.
+        with Watch(board,recovery=True) as watch:
+            board.set(target)
+            board.check(target)
+            watch.poll()
+            watch.check()
+    except BaseException as exc:
+        block(exc)
         raise
     print("OK SPI",target)
 
@@ -652,7 +658,7 @@ def write_config(raw):
             tmp.unlink(missing_ok=True)
 
 
-def replace_curve(board,draft,remember=False):
+def replace_curve(board,draft,remember=False,handover=None,prepare=None,undo=False):
     """Nur nach Bestätigung aufrufen. Bei Fehler Original wiederherstellen und TT neu starten."""
     before=board.info["toml"]
     backup=ROOT/("config-"+before+".toml")
@@ -662,25 +668,33 @@ def replace_curve(board,draft,remember=False):
         raise Stop("TT unchanged")
     record=dict(before=before,after=hashlib.sha256(draft).hexdigest())
     changed=False
-    try:
-        with Watch(board) as watch:
-            board.guard()
-            if remember:
-                atomic(ROOT/"previous.json",json.dumps(record).encode())
+    def rollback():
+        if not changed:
+            return
+        if CONFIG.read_bytes() not in (board.raw,draft):
+            raise Stop("TT config changed")
+        # Beim Rückweg niemals den gerade verworfenen UV-Entwurf neu aktivieren.
+        target=draft if undo else board.raw
+        write_config(target)
+        run("systemctl","restart",TT)
+        if CONFIG.read_bytes()!=target or not active(TT):
+            raise Stop("TT rollback")
+    with protected_change(board,rollback) as watch:
+        board.guard()
+        if remember:
+            atomic(ROOT/"previous.json",json.dumps(record).encode())
+        if prepare:
+            prepare()
+        watch.check()
+        changed=True
+        write_config(draft)
+        run("systemctl","restart",TT)
+        time.sleep(2)
+        board.guard()
+        pid=run("systemctl","show",TT,"-p","MainPID","--value")
+        if CONFIG.read_bytes()!=draft or Path("/proc/"+pid+"/root"+str(CONFIG)).read_bytes()!=draft:
+            raise Stop("TT config")
+        if handover:
             watch.check()
-            changed=True
-            write_config(draft)
-            run("systemctl","restart",TT)
-            time.sleep(2)
-            board.guard()
-            pid=run("systemctl","show",TT,"-p","MainPID","--value")
-            if CONFIG.read_bytes()!=draft or Path("/proc/"+pid+"/root"+str(CONFIG)).read_bytes()!=draft:
-                raise Stop("TT config")
-    except BaseException:
-        if changed:
-            write_config(board.raw)
-            run("systemctl","restart",TT)
-            if CONFIG.read_bytes()!=board.raw or not active(TT):
-                raise Stop("TT rollback")
-        raise
+            handover()
     print("OK",CONFIG,record["after"])

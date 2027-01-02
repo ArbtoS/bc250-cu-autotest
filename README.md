@@ -2,7 +2,7 @@
 
 [English](#english) · [Deutsch](#deutsch)
 
-## BC-250 CU Autotest · Beta 0.5
+## BC-250 CU Autotest · Beta 0.51
 
 [**User guide**](#user-guide) · [All 26 menu options](#all-26-functions)
 
@@ -132,7 +132,7 @@ Each WGP contains two compute units (CUs). The mask selects active WGPs. TT mean
 7. **Option 23 only** · Optional CPU overclocking in 25 MHz steps up to 3600 MHz following a verified voltage reduction. Insufficient headroom skips OC. The daily clock is one step below the best OC result, bounded by the successful baseline.
 
 <details>
-<summary>Beta 0.5 · How the complete run selects a gaming profile</summary>
+<summary>Beta 0.51 · How the complete run selects a gaming profile</summary>
 
 **Choose 24.** Allow several hours. Remaining time estimates planned load phases. Cooldowns, additional masks, Vulkan verification and retries can extend the run.
 
@@ -220,9 +220,13 @@ To uninstall, use **18**, **16** and **11** for an installed curve, use **19** i
 
 Finish running tests and any planned resume before changing versions. Save results you need. Run `git pull --ff-only` in the project folder. Reopen `./start.sh`, verify the version and repeat options 2 and 1.
 
-## Validation · 01.01.2027
+## Validation · 02.01.2027
 
-Beta 0.5 compares CU masks by raster performance and thermal headroom. Option 24 adds load transitions, history and a final cross-check when needed. Profile detection and backup verification remain active. Direct commands still run once. Beta 0.4 reports remain readable. Resuming or applying results requires the same program version as the test. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
+**Beta 0.51 safety update** · On Ctrl+C the manager waits for load processes to exit. A stop blocks delayed CPU load. Temperature monitoring remains active during GPU and TT rollback. Linux CPU clock limits are restored even if the VID read fails. If a CPU curve write fails, the lower clock cap stays in place. Failed sensors cannot provide temperature evidence. Check **9** after a lock. A frozen system can prevent rollback.
+
+Option **10** enables `bc250-autotest-recover.service` before writing the curve. TT requires this service at every start. It checks the backup and restores only an unchanged manager draft after an interrupted installation. If the check fails, TT cannot start. Avoid load and check the backup. **11** removes protection services after verified rollback.
+
+**After updating** · Existing services retain their installed code. To get the new protections, remove them as documented and reinstall using fresh test results. Profile detection and backup verification remain active. Direct commands still run once. Beta 0.4 reports remain readable. Resuming or applying results requires the same program version as the test. The manager reads temperatures directly and leaves fan control entirely independent. Updates leave installed boot profiles untouched. To remove old dependencies from an existing CU boot profile, use **18** and optionally **17** after a fresh full scan. Run `python3 -B -m unittest -v` and `bash test_bridge.sh /path/to/bc250-cu-live-manager.sh`. The latter checks the original file hash and simulates PCI, driver topology and UMR. Linux services, real GPU loads, power loss and boot behaviour await target verification. See the [project introduction](#english) for sources and licence.
 
 </details>
 
@@ -271,7 +275,7 @@ Thanks to mrfrakes and the contributors to [bc250_smu_oc](https://github.com/bc2
 
 [English](#english) · [Deutsch](#deutsch)
 
-## BC-250 CU Autotest · Beta 0.5
+## BC-250 CU Autotest · Beta 0.51
 
 [**Anleitung**](#anleitung) · [Alle 26 Menüpunkte](#alle-26-funktionen)
 
@@ -403,7 +407,7 @@ Ein WGP umfasst zwei Compute Units (CU). Die Maske legt die aktiven WGPs fest. T
 7. **Nur Menü 23** · Optionaler CPU-OC-Versuch in 25-MHz-Schritten bis 3600 MHz nach bestätigter Spannungsabsenkung. Die niedrigste bestandene Kurvenstufe erhält Reserve. Bei unzureichender Reserve entfällt OC. Die Alltagseinstellung bleibt eine Stufe unter dem besten OC-Ergebnis, mindestens beim Ausgangstakt der erfolgreichen Reihe.
 
 <details>
-<summary>Beta 0.5 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
+<summary>Beta 0.51 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
 
 **Menü 24 genügt.** Plane mehrere Stunden ein. Die Restzeit ist eine Schätzung für die noch geplanten Lastphasen. Abkühlpausen, zusätzliche Masken, Vulkan-Prüfungen und Wiederholungen können den Lauf verlängern.
 
@@ -491,9 +495,13 @@ Vor der Deinstallation **18**, **16** und bei übernommener Kurve **11** verwend
 
 Beende laufende Tests. Sichere benötigte Ergebnisse und schließe eine gewünschte Fortsetzung vor dem Versionswechsel ab. Führe im Projektordner `git pull --ff-only` aus. Öffne danach `./start.sh` und prüfe die Version sowie die Punkte 2 und 1 erneut.
 
-## Prüfstand · 01.01.2027
+## Prüfstand · 02.01.2027
 
-Beta 0.5 vergleicht CU-Masken nach Grafikleistung und Temperaturreserve. Menü 24 umfasst Lastwechsel, Fehlergedächtnis und die abschließende Gegenprobe bei Bedarf. Profilerkennung und geprüfte Sicherung bleiben aktiv. Direktbefehle enden weiterhin nach einer Aktion. Berichte aus Beta 0.4 bleiben lesbar. Fortsetzen und Übernehmen erfordern dieselbe Programmversion wie der Test. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
+**Sicherheitsupdate Beta 0.51** · Bei Strg+C wartet der Manager auf das Ende der Lastprozesse. Nach einem Stopp verhindert die Startsperre eine verspätete CPU-Last. Die Temperaturprüfung bleibt bei der GPU- und TT-Rückstellung aktiv. Ein VID-Lesefehler verhindert die Rückstellung der Linux-Taktgrenzen nicht mehr. Scheitert dagegen das Schreiben der CPU-Kurve, bleibt die niedrigere Taktgrenze bis zur Klärung bestehen. Bei ausgefallenen Sensoren fehlt der Temperaturnachweis. Nach einer Sperre zuerst **9** prüfen. Ein Systemstillstand kann die Rückstellung verhindern.
+
+Menü **10** richtet vor dem Schreiben der eigenen Kurve den Dienst `bc250-autotest-recover.service` ein. TT benötigt diesen Dienst bei jedem Start. Er prüft die Sicherung und stellt bei unterbrochener Installation nur den unveränderten eigenen Entwurf zurück. Bei fehlgeschlagener Vorprüfung kann TT nicht starten. Keine Last starten und die Sicherung prüfen. **11** entfernt die Schutzdienste erst nach geprüfter Rücknahme.
+
+**Nach dem Update** · Bereits installierte Dienste verwenden weiterhin ihre alte Programmkopie. Für die neuen Schutzfunktionen diese nach der bestehenden Anleitung entfernen und mit frisch geprüften Ergebnissen erneut einrichten. Profilerkennung und geprüfte Sicherung bleiben aktiv. Direktbefehle enden weiterhin nach einer Aktion. Berichte aus Beta 0.4 bleiben lesbar. Fortsetzen und Übernehmen erfordern dieselbe Programmversion wie der Test. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
 
 </details>
 

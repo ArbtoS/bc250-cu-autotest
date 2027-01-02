@@ -1,4 +1,6 @@
 """Überwachung über alle Phasen bis zum Ende der Rückstellung, unabhängig von UMR und TT."""
+from contextlib import contextmanager
+import subprocess
 import os
 import signal
 import threading
@@ -20,6 +22,67 @@ WINDOW = 2.0  # Sekunden für den Trend
 HEADROOM = 6  # °C bis zur harten Grenze
 RISE = 1.5  # °C/s über das Messfenster
 HORIZON = 3  # Sekunden bis zur voraussichtlichen Grenzverletzung
+
+
+# Die Python-Signalbehandlung läuft nur im Hauptthread. Keine Signalmaske
+# vererben, sonst könnte auch das Lastprogramm Abbruchsignale blockieren.
+_defer=0
+_pending=False
+
+
+def interrupt(*_):
+    """Abbruch nur im kurzen Startfenster und während der Bereinigung zurückstellen."""
+    global _pending
+    if _defer:
+        _pending=True
+        return
+    raise KeyboardInterrupt
+
+
+@contextmanager
+def uninterrupted():
+    """Auch wiederholtes Strg+C darf keine halbe Prozessregistrierung hinterlassen."""
+    global _defer,_pending
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    _defer+=1
+    deliver=False
+    try:
+        yield
+    finally:
+        _defer-=1
+        if not _defer and _pending:
+            _pending=False
+            deliver=True
+    if deliver:
+        raise KeyboardInterrupt
+
+
+@contextmanager
+def protected_change(board,rollback,phase=None):
+    """Bei Fehler vor dem Abschalten der Sensoren zurückstellen, genau einmal."""
+    watch=Watch(board)
+    if phase:
+        watch.phase(phase)
+    restored=False
+    try:
+        with watch:
+            try:
+                yield watch
+                watch.check()
+            except BaseException:
+                with uninterrupted():
+                    restored=True
+                    rollback()
+                raise
+    except BaseException:
+        if not restored:
+            # Fehler beim Eintritt oder der letzten Messung am Kontextende.
+            # Eine bereits installierte Kurve auch bei Sensorfehler zurücknehmen.
+            with uninterrupted(), Watch(board,recovery=True):
+                rollback()
+        raise
 
 
 class Trend:
@@ -45,7 +108,8 @@ class Trend:
 
 class Watch:
     """Ein Fehler bleibt bis zum Ende des Laufs verriegelt. Nur die Rückstellung darf weiterlaufen."""
-    def __init__(self, board):
+    def __init__(self, board,recovery=False):
+        self.recovery=recovery  # Nur Rückstellung trotz Sensorfehler, nie Last zulassen.
         self.board = board
         self.done = threading.Event()
         self.process = None
@@ -58,6 +122,7 @@ class Watch:
         self.threads = []
         self.window=None
         self.trend = Trend()
+        self._reading=threading.Lock()
 
     def phase(self, name):
         """Die relativen Reserven gelten auch für niedrigere, manuell gesetzte Grenzen."""
@@ -104,16 +169,51 @@ class Watch:
                 since=None
             self.done.wait(INTERVAL)
 
+    def _stop(self,proc):
+        """Die gesamte eigene Prozessgruppe beenden, auch bei parallelem Lastende."""
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(proc.pid,signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    def _reap(self,slot,proc):
+        """Erst nach bestätigtem Prozessende den Platz wieder freigeben."""
+        with uninterrupted():
+            self._stop(proc)
+            proc.wait()
+            if getattr(self,slot) is proc:
+                setattr(self,slot,None)
+
+    @contextmanager
+    def workload(self,slot,args,**options):
+        """Nur unter dem aktuellen Wächter starten. Jeder Rückweg räumt die Last auf."""
+        proc=None
+        try:
+            with uninterrupted():
+                self.check()
+                if self.recovery or self.done.is_set() or self.board.watch is not self or getattr(self,slot) is not None:
+                    raise Stop("load blocked")
+                if slot=="cpu_process":
+                    self.cpu_warm.clear()
+                # Ein während Popen eintreffender Alarm wird unmittelbar nach
+                # Registrierung erneut geprüft. Der Sensorpfad wartet nie auf Popen.
+                proc=subprocess.Popen(args,start_new_session=True,**options)
+                setattr(self,slot,proc)
+                self.check()
+                if self.done.is_set() or self.board.watch is not self:
+                    raise Stop("load stopped")
+            yield proc
+        finally:
+            if proc is not None:
+                self._reap(slot,proc)
+
     def trip(self, error):
         if not self.error:
             self.error = str(error) or "sensor"
             self.stats["error"] = self.error
         for proc in (self.process,self.cpu_process):
-            if proc and proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+            self._stop(proc)
 
     def check(self):
         if self.last and time.monotonic()-self.last > STALE:
@@ -122,6 +222,15 @@ class Watch:
             raise Stop(self.error)
 
     def poll(self):
+        # Abschlussmessung und Hintergrundleser dürfen den Trend nicht parallel ändern.
+        if not self._reading.acquire(timeout=STALE):
+            raise Stop("sensor timeout")
+        try:
+            self._read()
+        finally:
+            self._reading.release()
+
+    def _read(self):
         sample = self.board.temperatures()
         self.last = time.monotonic()
         for key in ("cpu","gpu"):
@@ -170,7 +279,11 @@ class Watch:
                 self.trip(exc)
 
     def __enter__(self):
-        self.poll()
+        if self.recovery:
+            # Keine synchrone Sensormessung vor einer dringenden Rückstellung blockieren.
+            self.last=time.monotonic()
+        else:
+            self.poll()
         self.board.watch = self
         for reader in (True,False):
             thread = threading.Thread(target=self.loop,args=(reader,),daemon=True)
@@ -179,14 +292,21 @@ class Watch:
         return self
 
     def __exit__(self, kind, value, trace):
-        self.done.set()
-        for thread in self.threads:
-            thread.join(timeout=STALE)
-        self.board.watch = None
-        if kind is None:
-            self.check()
+        """Auch bei Abbruch registrierte Last vor dem Ende der Überwachung entfernen."""
+        with uninterrupted():
             try:
-                self.poll()
-            except Exception as exc:
-                self.trip(exc)
+                for slot in ("process","cpu_process"):
+                    proc=getattr(self,slot)
+                    if proc is not None:
+                        self._reap(slot,proc)
+                if kind is None and not self.recovery:
+                    self.check()
+                    self.poll()
+                    self.check()
+            finally:
+                self.done.set()
+                for thread in self.threads:
+                    thread.join(timeout=STALE)
+                self.board.watch=None
+            if kind is None:
                 self.check()

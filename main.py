@@ -355,7 +355,7 @@ def main():
         confirm(action)
         board=hw.Board(dict(clocks=[],limits=LIMITS))
         board.check_stock()
-        if sentinel.CURVE_UNIT.exists():
+        if sentinel.CURVE_UNIT.exists() or sentinel.RECOVERY_UNIT.exists():
             rec=json.loads((hw.ROOT/"previous.json").read_text())
             if rec["before"]!=board.info["toml"]:
                 raise Stop("TT / 11")
@@ -401,12 +401,13 @@ def main():
         subprocess.run(["bash",board.manager,"table"],check=True)
         return
     if action=="stock":
-        board=hw.Board(None,False)
         confirm(action)
         if hw.active(sentinel.LIVE):
             hw.run("systemctl","stop",sentinel.LIVE)
         if hw.active(hw.UNIT.stem):
             raise Stop("18")
+        # Der Dienst kann die Werkseinstellung beim Beenden bereits gesetzt haben.
+        board=hw.Board(dict(limits=LIMITS),False)
         hw.apply(board,board.base)
         return
     if cpu_action:
@@ -481,9 +482,9 @@ def main():
         original=hw.previous_curve(board)
         print(hw.points(original))
         confirm(action)
-        sentinel.remove_curve_watch()
         try:
-            hw.replace_curve(board,original)
+            hw.replace_curve(board,original,undo=True)
+            sentinel.remove_curve_watch()
         except BaseException:
             sentinel.block("TT undo failed")
             raise
@@ -495,7 +496,7 @@ def main():
             board.history.guard(dict(best,mv=(saved.get("curve") or {}).get("points",{}).get(str(best["mhz"]),9999)))
         if action=="accept-curve":
             board.check_stock()
-            if sentinel.CURVE_UNIT.exists() or sentinel.CURVE_UNIT.is_symlink():
+            if any(p.exists() or p.is_symlink() for p in (sentinel.CURVE_UNIT,sentinel.RECOVERY_UNIT)):
                 raise Stop("11")
             draft=hw.validated_draft(board,saved,path)
             print(hw.points(draft))
@@ -503,13 +504,14 @@ def main():
                      "Replaces TT curve including maximum frequency. WGP mask unchanged."))
             confirm(action)
             sentinel.begin(action)
-            hw.replace_curve(board,draft,remember=True)
             try:
-                sentinel.curve_watch(board,draft)
+                hw.replace_curve(board,draft,remember=True,
+                                 prepare=lambda:sentinel.prepare_curve(board,draft),
+                                 handover=sentinel.curve_watch)
             except BaseException:
-                sentinel.remove_curve_watch()
-                if hw.CONFIG.read_bytes()==draft:
-                    sentinel.rollback_curve(saved["curve"]["sha256"])
+                # Bei ungeklärtem Zustand beide Schutzdienste eingerichtet lassen.
+                if hw.CONFIG.read_bytes()==board.raw and hw.active(hw.TT):
+                    sentinel.remove_curve_watch()
                 raise
             sentinel.finish()
             return
@@ -548,8 +550,8 @@ def main():
 
 
 if __name__=="__main__":
-    def interrupt(*_):
-        raise KeyboardInterrupt
+    from safety import interrupt
+    signal.signal(signal.SIGINT,interrupt)
     signal.signal(signal.SIGTERM,interrupt)
     if hasattr(signal,"SIGHUP"):
         signal.signal(signal.SIGHUP,interrupt)

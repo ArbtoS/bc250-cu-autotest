@@ -10,7 +10,7 @@ import baseline
 import gaming
 import curve
 from core import VERSION, Stop, Demo
-from safety import Watch
+from safety import Watch, uninterrupted
 from runs import save_json, stamp
 
 CPU_ACTIONS = ("cpu-uv","cpu-oc","suite","cpu-live")
@@ -71,18 +71,27 @@ def mixed(board,chip,session,path):
     # Der GPU-Test kann wegen der Vulkan-Blöcke länger dauern als die Mindestzeit.
     # Bis beide Prüfungen enden, müssen Fehler der jeweils anderen Seite die Last stoppen.
     results=[]
+    watch=board.watch
     def stress():
         try:
             results.append(chip.load(chip.daily,cpu.LONG))
         except BaseException as exc:
-            board.watch.trip("CPU "+str(exc))
-    worker=threading.Thread(target=stress,daemon=True)
-    worker.start()
+            watch.trip("CPU "+str(exc))
+    worker=threading.Thread(target=stress)
+    started=False
     try:
+        with uninterrupted():
+            watch.check()
+            worker.start()
+            started=True
         r=board.test(row,cpu.LONG)
         if r["errors"]:
             raise Stop("GPU mixed verification")
-        worker.join(timeout=30)
+        # Kurze Wartefenster erhalten die Abbruchfähigkeit auch unter Python 3.11.
+        deadline=time.monotonic()+30
+        while worker.is_alive() and time.monotonic()<deadline:
+            with uninterrupted():
+                worker.join(timeout=cpu.INTERVAL)
         board.watch.check()
         if worker.is_alive() or not results:
             raise Stop("TIMEOUT mixed")
@@ -92,9 +101,11 @@ def mixed(board,chip,session,path):
         board.watch.trip(exc)
         raise
     finally:
-        worker.join(timeout=20)
-        if worker.is_alive():
-            raise Stop("TIMEOUT CPU worker")
+        # Auch ein verzögerter Journalzugriff muss vor der Rückstellung enden.
+        # Der Stopp bleibt verriegelt und der Temperaturwächter läuft weiter.
+        if started:
+            with uninterrupted():
+                worker.join()
 
 
 def simulate(action,path,gpu_scan=None):

@@ -31,7 +31,8 @@ class Cap:
             covered.update(map(int,(folder/"affected_cpus").read_text().split()))
         return bool(covered) and covered==set(range(os.cpu_count()))
 
-    def set(self, mhz):
+    def set(self, mhz, *, curve_active=False):
+        """Bei aktivem UV darf ausschließlich Processor.restore die Obergrenze aufheben."""
         if not self.supported(mhz):
             raise Stop("CPUFreq unavailable")
         try:
@@ -49,7 +50,8 @@ class Cap:
             if not self.last or not self.supported(mhz):
                 raise Stop("CPUFreq topology")
         except BaseException:
-            self.restore()
+            if not curve_active:
+                self.restore()
             raise
 
     def check(self):

@@ -5,7 +5,7 @@ import os
 import time
 from pathlib import Path
 
-VERSION = "Beta 0.5"
+VERSION = "Beta 0.51"
 CLOCKS = [1500, 1600, 1700, 1850, 2000]
 FAIL_LIMIT = 3  # aufeinanderfolgende Rechenfehler, dann keine weitere Kombination starten
 LIMITS = [90, 85]  # CPU und GPU Edge in °C

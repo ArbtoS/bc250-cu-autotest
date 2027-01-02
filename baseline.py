@@ -39,7 +39,12 @@ def capture(board, base):
     if any((active & stock)!=stock for active,stock in zip(registers[:4],factory)):
         raise Stop("GPU mask / incompatible")
     tt=linux.CONFIG.read_bytes()
-    if tt!=board.raw or digest(tt)!=board.info["toml"] or active_tt()!=tt:
+    # Nur die noch bis zum TT-Stopp gebundene Laufzeitdatei darf beim
+    # geordneten Herunterfahren abweichen. Die Hostdatei immer prüfen.
+    closing=(getattr(board,"tt_shutdown",False) is True and linux.tt_stopping()
+             and not linux.OVERRIDE.exists() and linux.TEMP.is_file()
+             and active_tt()==linux.TEMP.read_bytes())
+    if tt!=board.raw or digest(tt)!=board.info["toml"] or (not closing and active_tt()!=tt):
         raise Stop("TT config changed")
     state=dict(cpu=base,cpufreq=policies(),factory=factory,registers=registers,
                kernel=board.info["kernel"],bios=board.info["bios"])

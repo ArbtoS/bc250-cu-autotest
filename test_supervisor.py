@@ -255,6 +255,90 @@ class Checks(unittest.TestCase):
             sentinel.rollback_curve("old")
         write.assert_not_called()
 
+    def test_boot_roundtrip(self):
+        """Echter Ablauf 24 → 27 → Startprüfung → Stopp → 28, nur Geräte und systemd simuliert."""
+        import suiteboot as boot
+        from types import SimpleNamespace
+        board=Sensors()
+        board.current=board.original.copy()
+        board.standard=curve.standard_curve(board.raw)
+        board.plan.update(total=True,suite=True,clocks=[1500],seconds=900)
+        board.watch=safety.Watch(board)
+        board.watch.phase("single")
+        board.watch.cooldown=Mock()
+        base=dict(scale=0,mhz=3500,profile="stock")
+        chip=Mock()
+        chip.load.side_effect=lambda row,seconds:1180+5*row["scale"]
+        self.enterContext(patch("processor.origin",return_value=base))
+        with patch("supervisor.boot_id",return_value="first"):
+            supervisor.run_cpu(board,"suite",self.path,(base,None),
+                               lambda:main.scan(self.path,board,board.plan),chip)
+        proof=(self.folder/"processor.json").read_bytes()
+        for module,keys in ((boot,("FOLDER","STATUS","STATE","UNIT","DISABLED")),
+                            (linux,("UNIT","MARK","OVERRIDE","TEMP","FIXED")),
+                            (sentinel,("PENDING","FAULT","CURVE_UNIT","RECOVERY_UNIT"))):
+            for key in keys:
+                self.enterContext(patch.object(module,key,self.folder/getattr(module,key).name))
+        self.enterContext(patch.object(boot,"CONFIG",boot.FOLDER/"approved.json"))
+        self.enterContext(patch.object(linux,"ROOT",self.folder))
+        self.enterContext(patch.object(boot,"private_folder"))
+        self.enterContext(patch.object(linux,"active",return_value=False))
+        cmd=self.enterContext(patch.object(linux,"run",return_value="enabled"))
+        self.enterContext(patch.object(linux,"Board",return_value=board))
+        self.enterContext(patch.dict("os.environ",{}))
+        self.enterContext(patch.object(boot.os,"access",return_value=True))
+        self.enterContext(patch("builtins.input",return_value="STOCK"))
+        self.enterContext(patch("baseline.backup",return_value={"verified":True}))
+        self.enterContext(patch("baseline.capture",return_value={"verified":True}))
+        self.enterContext(patch("safety.Watch.cooldown"))
+        self.enterContext(patch("supervisor.boot_id",return_value="second"))
+        smu=Mock()
+        smu.q3_0x43_get_core_freq.return_value=3500
+        smu.q3_0x36_get_current_cpu_voltage.return_value=1100
+        self.enterContext(patch("processor.library",return_value=Mock(return_value=smu)))
+        self.enterContext(patch("processor.Processor.load",side_effect=chip.load.side_effect))
+        board.user=SimpleNamespace(pw_name="desktop",pw_uid=1000)
+        board.history=Mock()
+        board.history.blocked.return_value=False
+        board.watch=None
+        boot.install(Mock(),True)
+        board.plan=boot.plan()
+        # SIGTERM trifft erst nach Boot-Vorprüfung in der ersten Abkühlphase ein.
+        def cancel_cooldown():
+            boot.request_stop()
+            board.cancel_live()
+        with patch("safety.Watch.cooldown",side_effect=cancel_cooldown) as cooldown, \
+                patch.object(boot,"stopping",False),patch.object(board,"clock") as clock, \
+                patch("sentinel.begin") as begin:
+            boot.boot()
+            cooldown.assert_called_once()
+            clock.assert_not_called()
+            begin.assert_not_called()
+            self.assertFalse(sentinel.PENDING.exists())
+        board.cursor=Mock(return_value="cursor")
+        self.enterContext(patch("supervisor.BURSTS",0))
+        with patch.object(boot,"stopping",False):
+            def stop_early(*_):
+                boot.request_stop()
+                boot.check_stop()
+            board.journal=Mock(side_effect=stop_early)
+            boot.boot()
+            self.assertEqual((self.folder/"processor.json").read_bytes(),proof)
+            self.assertFalse(sentinel.PENDING.exists())
+        board.journal=Mock(side_effect=[None,KeyboardInterrupt])
+        with patch("baseline.active_tt",side_effect=lambda:board.draft):
+            boot.boot()
+        event=json.loads((self.folder/"cpu-last.json").read_text())
+        self.assertEqual(event["restart"]["errors"],0)
+        self.assertEqual(event["status"],"PASS")
+        self.assertEqual(board.current,board.original)
+        self.assertEqual((self.folder/"processor.json").read_bytes(),proof)
+        self.assertFalse(sentinel.PENDING.exists())
+        cmd.return_value="inactive"
+        boot.disable()
+        boot.removed()
+        self.assertFalse(boot.installed())
+
     def test_suite_order_and_restore(self):
         board=Sensors()
         board.current=board.original.copy()
@@ -281,6 +365,16 @@ class Checks(unittest.TestCase):
         self.assertEqual(result["status"],"PASS")
         self.assertIn("mixed",result)
         self.assertEqual(supervisor.validated_live(board,self.path,base),result)
+        # Derselbe echte Simulationsablauf muss alle zusätzlichen Hürden von 27
+        # bis auf die auf Windows nicht vorhandene Bootkennung erfüllen.
+        import suiteboot
+        board.history=Mock()
+        copy=dict(result,boot="test-boot")
+        with patch.object(suiteboot,"STATE",self.path), patch.object(supervisor,"validated_live",return_value=copy):
+            self.assertEqual(suiteboot.verify(board,base),copy)
+            for key,value in (("action","cpu-uv"),("boot",None),("gaming",None)):
+                with patch.dict(copy,{key:value}),self.assertRaises(Stop):
+                    suiteboot.verify(board,base)
         self.path.write_bytes(self.path.read_bytes()+b" ")
         with self.assertRaisesRegex(Stop,"GPU report"):
             supervisor.validated_live(board,self.path,base)

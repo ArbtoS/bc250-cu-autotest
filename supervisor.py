@@ -19,6 +19,7 @@ PROFILE = "processor.json"
 BURSTS=3  # Kurze Wechsel zwischen Leerlauf und CPU-Last vor der Dauerprüfung
 BURST_SECONDS=6
 IDLE_SECONDS=2
+LIVE_CHECK=10  # Sekunden zwischen zwei Rückleseprüfungen im Livebetrieb
 START_TEST=60  # Sekunden für die zusätzliche GPU-Prüfung nach Neustart
 
 
@@ -52,7 +53,7 @@ def show(record,details=False):
     if record.get("thermal"):
         print("°C",record["thermal"].get("phases",{}))
     if record.get("active"):
-        print("CPU STOP",record["active"])
+        print("CPU",record["status"],record["active"])
     if record.get("error"):
         print(record["error"])
 
@@ -165,6 +166,11 @@ def standards(board, prepared, action=None):
         if cpu.origin()!=base:
             raise Stop("CPU profile changed")
         before=baseline.backup(board,base,linux.ROOT)
+        if getattr(board,"boot_service",False) is True:
+            # Bis zum ersten Schreibzugriff jederzeit abbrechen. Danach erst
+            # wieder innerhalb des vollständig eingerichteten Rückstellpfads.
+            board.cancel_live()
+            board.cancel_live=None
         if action:
             import sentinel
             sentinel.begin(action)
@@ -180,7 +186,10 @@ def standards(board, prepared, action=None):
             # Auch nach einem Fehler nur tatsächlich rücklesbare Werte bestätigen.
             if cpu.origin()!=base or baseline.capture(board,base)!=before:
                 raise Stop("STOP / rollback mismatch / 9")
-        print("CPU config / CPUFreq / TT / GPU readback OK",flush=True)
+        if getattr(board,"tt_shutdown",False) is True:
+            print("CPU / CPUFreq / GPU OK · TT stop pending / 19",flush=True)
+        else:
+            print("CPU config / CPUFreq / TT / GPU readback OK",flush=True)
     if action:
         # Das Ergebnis erst freigeben, wenn auch außerhalb der Testmaske alle
         # rücklesbaren Werte stimmen und der unabhängige Wächter beendet ist.
@@ -447,13 +456,22 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
                 data["gaming"]=previous["gaming"]
             data["active"]=daily
             save()
+            if getattr(board,"boot_service",False):
+                from suiteboot import STATUS
+                save_json(STATUS,dict(start=stamp(),status="ACTIVE"))
             print("CPU live · Strg+C / Ctrl+C",flush=True)
             cursor=board.cursor()
+            next_check=0
             try:
                 while True:
                     board.guard()
                     chip.cap.check()
                     chip.sample()
+                    if previous.get("action")=="suite" and time.monotonic()>=next_check:
+                        board.check(best["mask"])
+                        if baseline.active_tt()!=draft:
+                            raise Stop("TT live profile changed")
+                        next_check=time.monotonic()+LIVE_CHECK
                     next_cursor=board.cursor()
                     board.journal(cursor,{})
                     cursor=next_cursor
@@ -515,7 +533,10 @@ def run_cpu(board, action, path, prepared, gpu_scan, chip):
         if memory and str(exc).startswith(("CRASH","SUSPECT kernel","TIMEOUT","GPU mixed verification","CPU stress-ng")):
             memory.record(data.get("active"),str(exc))
         data.update(error=str(exc) or type(exc).__name__,status="STOP")
-        save_json(file,dict(status="STOP"))
+        # Beim geordneten Dienststopp während der Startprüfung ist kein
+        # Rechenfehler aufgetreten. Die Rücklesesperre gilt weiterhin.
+        if not (isinstance(exc,KeyboardInterrupt) and live and getattr(board,"boot_service",False) is True):
+            save_json(file,dict(status="STOP"))
         raise
     finally:
         save()

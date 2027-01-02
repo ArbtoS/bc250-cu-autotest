@@ -2,9 +2,9 @@
 
 [English](#english) · [Deutsch](#deutsch)
 
-## BC-250 CU Autotest · Beta 0.52
+## BC-250 CU Autotest · Beta 0.6
 
-[**User guide**](#user-guide) · [All 26 menu options](#all-26-functions) · [Commands and language](#commands-and-language)
+[**User guide**](#user-guide) · [All 28 menu options](#all-28-functions) · [Commands and language](#commands-and-language)
 
 Use the autotest to find out how far you can lower the CPU voltage on your BC-250, which GPU workgroup processors (WGPs) you can use and which GPU clock speeds pass the test. You’ll need Bazzite and the TT governor. So far, the tests have used simulated registers. The software still needs testing on a BC-250.
 
@@ -68,6 +68,24 @@ The [test planner](core.py) favours the highest number of passing CUs, then the 
 4. Choose **24** to test a lower CPU voltage, additional GPU compute units (CUs) and GPU clock speeds. The final test puts both the CPU and GPU under load. Choose **8** for GPU tests alone. Only **23** tests CPU overclocking.
 5. Review the results under **14**. If the combined profile passed, choose **25** to use it with monitoring until you press `Ctrl+C`. The program won’t install the profile automatically.
 
+### Using the combined profile at startup
+
+**Beta 0.6 hasn’t been tested on a BC-250 yet.** The service runs CPU and GPU load checks at boot without prompting. Keep independent cooling active. A freeze can also stop monitoring. Make sure you can use the boot menu recovery procedure below.
+
+1. Run **24** with this version. Check **14** to confirm that the combined test passed. A standalone GPU test, an old report or a simulation won’t qualify.
+2. You can try the profile with **25** first. Press `Ctrl+C` to end the session. Avoid starting another test that replaces the report before you save the profile.
+3. Choose **27** and review the result. Confirm `STOCK` only if the CPU is actually at factory settings. Enter `YES` to enable the service for the next boot. It uses the tested CPU curve and clock limit, WGP mask and GPU curve. Your original TT file stays intact.
+4. At each boot the service checks the saved files and hardware. It repeats the CPU checks from **25** and runs at least one minute of GPU load after reboot. This can take several minutes. Check the last status under **14**. `ENABLED` means the service is set up, `CHECKING` means checks are in progress and `ACTIVE` means monitoring started. If in doubt, check the current service status too.
+
+```bash
+systemctl status bc250-cu-autotest-suite.service
+journalctl -b -u bc250-cu-autotest-suite.service
+```
+
+**To remove the startup profile**, choose **28** and confirm with `YES`. The service ends the current session and attempts to restore the settings from the start of the session. This also removes the startup service. Use **28** before further tests, updates or uninstallation. Options **10**, **15** and **17** still apply to separately tested GPU profiles.
+
+**If the computer hangs at startup**, append `systemd.mask=bc250-cu-autotest-suite.service` to the kernel command line in the boot menu for one boot. Reboot and remove the startup service with **28**. Check **9** and **14**. A remaining lock prevents another automatic attempt. Find out why the test stopped. Use **19** if a temporary TT profile remains, then acknowledge the lock with **26** only after resolving the cause. Recovery can’t be verified after a hard lock. If you cancelled shutdown and see `TT_STOP_PENDING`, TT may still be using the test curve. Avoid load. Remove the service with **28**, restore TT with **19** and check your system before continuing.
+
 ## After an interruption
 
 To stop a test, press `Ctrl+C` and wait for the program to restore your previous settings. If the computer freezes or you can’t verify that the settings were restored, reboot and run `./start.sh` to reopen the menu.
@@ -86,7 +104,9 @@ Once you know what caused the lock, confirm **26** to archive earlier approvals 
 
 <a name="all-21-functions"></a>
 
-## All 26 functions
+<a name="all-26-functions"></a>
+
+## All 28 functions
 
 Choose the number on the left in the menu, or run the command in the third column from the project folder. Each command exits after one action. Check the requirements before you run it. **Never confirm `STOCK` if you’ve already lowered the CPU voltage.**
 
@@ -118,8 +138,22 @@ Choose the number on the left in the menu, or run the command in the third colum
 | 24 | Complete run with CPU UV, CU, GPU clocks and mixed load | `./start.sh suite` | Test the CPU first, then the GPU, then both together. This run doesn’t overclock the CPU. |
 | 25 | Use verified profile until Ctrl+C | `./start.sh cpu-live` | Use the most recent matching profile until you press Ctrl+C to restore your previous settings. |
 | 26 | Review and acknowledge crash lock | `./start.sh unlock` | Find out why the lock was set before you acknowledge it. Then start a new test. |
+| 27 | Apply combined profile at boot | `./start.sh suite-install` | Only after **24** passes. Read the [startup instructions](#using-the-combined-profile-at-startup) before confirming. |
+| 28 | Stop combined profile and remove startup service | `./start.sh suite-remove` | Stops the service and removes automatic startup. Check **9** and **14** after a failure. |
 
 Each WGP contains two compute units (CUs). The mask determines which WGPs are active. TT refers to the Cyan Skillfish TT governor.
+
+### How the autotest checks extra CUs
+
+The 24 factory-enabled CUs stay active throughout the search. At 1500 MHz the program first checks each of up to eight extra WGPs individually. Each WGP contains two CUs. The [BC-250 Live Manager](https://github.com/WinnieLV/bc250-cu-live-manager#understanding-the-wgp-table) switches them as a pair.
+
+Here’s why the group check matters. If only one shader engine gains a WGP, the other can limit throughput. In that case 26 active CUs may perform much like 24. Adding one WGP to each engine can still make 28 CUs faster. This is a possible explanation based on [measurements on other BC-250 boards](https://github.com/studebaker8/project-ariel/blob/main/arieltune/docs/bc250-cu-map.md). Your board still needs testing.
+
+**CHECK** means the calculations passed but the throughput comparison alone was inconclusive. The program tries to balance the two engines. Approval requires a passing group test, endurance test and control measurements. For each control, the program removes one WGP and compares throughput. Calculation errors still count as failures.
+
+**Optional execution tracking.** With HIP and HIPRTC available for gfx1013, another test reads the hardware ID before and after each calculation and checks all 131,072 results against the CPU. The report shows how many SIMD IDs appeared for each tested mask. The raw counts are under `waves` in `state.json`. The four numbers identify the shader engine, shader array, WGP and SIMD. A calculation that changes location doesn’t count towards coverage.
+
+If you see `SIMD N/A`, the libraries are missing. The existing OpenGL and Vulkan checks continue with the new group comparisons. Incomplete coverage or an error in an installed runtime stops the measurement. The test can’t target an individual CU or reliably diagnose a physical CU fault from a SIMD number. It uses the [GFX10.1 register fields](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/amd/include/asic_reg/gc/gc_10_1_0_sh_mask.h) and [HIP runtime compilation](https://rocm.docs.amd.com/projects/HIP/en/develop/how-to/hip_rtc.html). This part still needs testing on the device.
 
 ### CPU voltage, temperature and combined load testing
 
@@ -179,12 +213,12 @@ These thresholds use the default settings. If you change a limit, the correspond
 Only **23** tests higher CPU clocks. The lower voltage must pass first. The program adds a margin to the lowest passing curve setting. If there isn’t enough room, it skips overclocking. Otherwise it raises the clock in 25 MHz steps up to 3600 MHz. For everyday use, it recommends one step below the best result, without going below the starting clock of the successful run.
 
 <details>
-<summary>Beta 0.52 · How the complete run selects a gaming profile</summary>
+<summary>Beta 0.6 · How the complete run selects a gaming profile</summary>
 
 Choose **24** and allow several hours. The time estimate covers only the load tests currently scheduled. Cooling breaks, extra WGP combinations, Vulkan checks and retries can add time.
 
 1. Before the CPU endurance test, the program repeats three cycles of two seconds at rest and six seconds under load with calculation checks. If the CPU is close to its temperature limit, the separate GPU test lowers its cut-off by up to 3 °C. Both sensors stay active and fan control stays unchanged.
-2. The test starts with 24 CUs. Each extra WGP adds two CUs. The program only adds WGPs that passed individually and keeps smaller passing combinations in the comparison. Each mask must pass its own endurance test. Separate checks measure how much each WGP contributes.
+2. The test starts with 24 CUs. Each extra WGP adds two CUs. Only WGPs without calculation errors enter the group tests. Smaller passing combinations stay in the comparison. Each mask must pass its own endurance test. Separate checks measure how much each WGP contributes.
 3. The OpenGL test renders a 1920 × 1080 image off screen. The CPU checks samples. Longer tests use up to three measurement windows. The baseline uses 24 CUs at 1500 MHz with the same CPU settings. The frame rate applies only to this shader. Games can run at different frame rates and draw different amounts of power.
 
    If two results differ by at most 2%, the cooler setting wins. When readings fluctuate or temperatures are close to the limit, that tolerance rises to 5%. Ties go to the lower clock first, then the smaller mask.
@@ -195,11 +229,11 @@ Choose **24** and allow several hours. The time estimate covers only the load te
 
 If the profile, system and program version are comparable, the next run shows what changed. If temperatures rose by 5 °C or more, check the room temperature and cooling too.
 
-For an approved GPU startup profile installed by this version, the program watches the sensors, kernel and, where applicable, the CU mask during the first 60 seconds of the service. Check **14** for the last startup status. After a reboot, **25** also tests the combined profile under GPU load for one minute. The boot ID can’t distinguish a warm restart from a cold start. The program doesn’t change CPU settings at boot or modify older services.
+For an approved GPU startup profile installed by this version, the program watches the sensors, kernel and, where applicable, the CU mask during the first 60 seconds of the service. Check **14** for the last startup status. After a reboot, **25** also tests the combined profile under GPU load for one minute. The boot ID can’t distinguish a warm restart from a cold start. Only **27** applies CPU settings at boot. Older services stay unchanged.
 
 </details>
 
-In `/var/lib/bc250-cu-autotest`, you’ll find the test history in `cpu-last.json` and the approved CPU settings in `processor.json`. Choose **25** to check that the profile still matches your system. If the complete run passed, this also activates the matching GPU draft. Press `Ctrl+C` to restore your previous settings. CPU settings never apply automatically at boot.
+In `/var/lib/bc250-cu-autotest`, you’ll find the test history in `cpu-last.json` and the approved CPU settings in `processor.json`. Choose **25** to check that the profile still matches your system. If the complete run passed, this also activates the matching GPU draft. Press `Ctrl+C` to restore your previous settings. Use **27** to apply the combined profile at boot.
 
 Use **8** if you want to configure the GPU independently of the CPU. If the complete run crashed, investigate the cause before clearing the lock and starting over.
 
@@ -270,7 +304,7 @@ Read across the `SE0.SH1` row. Column 4 shows PASS. To retest that WGP under **1
 
 The 24-CU baseline must pass first. The OpenGL test compares samples with values calculated in Python. Vulkan checks calculations against the CPU and looks for differences between repeated renders of the same frame.
 
-Each additional WGP must improve throughput by more than 2%. The gain must also exceed three times the sum of the median absolute deviations. This accounts for variation in the readings. The program removes each WGP in turn and measures the group again. The evidence is indirect. Drivers, temperature control and background applications can affect the result.
+The group must beat the 24-CU baseline by more than 2% per additional WGP. It must also beat each reduced group by more than 2%. The gain must also exceed three times the sum of the median absolute deviations. This accounts for variation in the readings. The program removes each WGP in turn and measures the group again. The evidence is indirect. Drivers, temperature control and background applications can affect the result.
 
 - **PASS** applies only to the load you tested.
 - **FAIL** means a verification check failed.
@@ -280,7 +314,7 @@ Each additional WGP must improve throughput by more than 2%. The gain must also 
 
 None of these results proves a hardware fault. A power or voltage value of `null` means the reading is missing.
 
-When you cancel normally, the program restores the saved registers. If the machine freezes, reboot and check **9**. If an interrupted process leaves a TT profile active, use **19** first. Reboot if you’re unsure about the registers. Start a new test after changing the system. Tests never start automatically at boot. The program saves the state atomically before switching masks and again before restoring settings.
+When you cancel normally, the program restores the saved registers. If the machine freezes, reboot and check **9**. If an interrupted process leaves a TT profile active, use **19** first. Reboot if you’re unsure about the registers. Start a new test after changing the system. Only explicitly configured startup checks run at boot. The program saves the state atomically before switching masks and again before restoring settings.
 
 </details>
 
@@ -314,7 +348,11 @@ Check the version on screen. Then check temperatures with **2** and your system 
 
 ## Test results as of 02.01.2027
 
-In **Beta 0.52**, GPU tests go up to 2000 MHz. Fine tuning changes the voltage in 5 mV steps. Vulkan and OpenGL measure performance in these particular tests. Frame rates in your games may differ.
+Beta 0.6 adds balanced shader engine checks, optional SIMD tracking and monitored startup with **27** and **28**. Local tests cover the path from **24** to the startup service, interruption locks and rollback. Real reboots, hardware IDs and temperature monitoring still need testing on a BC-250.
+
+In the two-engine simulation, eight working extra WGPs reached 40 CUs. With no measurable group gain, the result stayed at 24 CUs. These figures come from software tests.
+
+In **Beta 0.6**, GPU tests go up to 2000 MHz. Fine tuning changes the voltage in 5 mV steps. Vulkan and OpenGL measure performance in these particular tests. Frame rates in your games may differ.
 
 When you press Ctrl+C, the program waits for all load processes to exit. A lock prevents a delayed CPU load from starting afterwards. Temperature monitoring continues while the program restores GPU and TT settings.
 
@@ -345,7 +383,7 @@ The menu follows your terminal’s `LANG` setting. If it starts with `de`, you�
 
 For direct commands **6**, **7** and **8**, set the duration with `--minutes`. The default is 15 minutes. Option **7** tests 24 CUs by default. Add `--best` to test the verified mask.
 
-The [menu table](#all-26-functions) lists every command. For **13**, supply a WGP ID, for example `./start.sh single 0.1.4`. Option **8** also accepts `./start.sh tune`.
+The [menu table](#all-28-functions) lists every command. For **13**, supply a WGP ID, for example `./start.sh single 0.1.4`. Option **8** also accepts `./start.sh tune`.
 
 Simulate the complete run without hardware
 
@@ -392,9 +430,9 @@ Thanks to mrfrakes and the contributors to [bc250_smu_oc](https://github.com/bc2
 
 [English](#english) · [Deutsch](#deutsch)
 
-## BC-250 CU Autotest · Beta 0.52
+## BC-250 CU Autotest · Beta 0.6
 
-[**Anleitung**](#anleitung) · [Alle 26 Menüpunkte](#alle-26-funktionen) · [Direktbefehle und Sprache](#direktbefehle-und-sprache)
+[**Anleitung**](#anleitung) · [Alle 28 Menüpunkte](#alle-28-funktionen) · [Direktbefehle und Sprache](#direktbefehle-und-sprache)
 
 Mit dem Autotest kannst du auf deinem BC-250 ausprobieren, wie weit du die CPU-Spannung senken kannst, welche Recheneinheiten der GPU (WGPs) sich nutzen lassen und bei welchem Takt die GPU den Test besteht. Dafür brauchst du Bazzite und den TT-Governor. Bisher liefen die Tests mit simulierten Registern. Der Praxistest am BC-250 steht noch aus.
 
@@ -460,6 +498,24 @@ Bei der [Testplanung](core.py) zählt zuerst, wie viele CUs den Test bestehen. B
 4. Mit **24** testest du nacheinander eine niedrigere CPU-Spannung, zusätzliche GPU-Recheneinheiten (CUs) und den GPU-Takt. Zum Schluss laufen CPU und GPU unter gemeinsamer Last. Für den reinen GPU-Test wählst du **8**. Wenn du die CPU übertakten möchtest, wähle dafür separat **23**.
 5. Schau dir die Ergebnisse unter **14** an. Hat das gemeinsame Profil den Test bestanden, kannst du es mit **25** unter Überwachung nutzen, bis du `Strg+C` drückst. Das Programm installiert das Profil nicht automatisch.
 
+### Gesamtprofil nach dem Einschalten verwenden
+
+**Beta 0.6 ist noch nicht am BC-250 erprobt.** Der Startdienst erzeugt CPU- und GPU-Last ohne Rückfrage. Lass die unabhängige Kühlung laufen. Bei einem Stillstand kann auch die Überwachung ausfallen. Halte den unten beschriebenen Weg über das Bootmenü bereit.
+
+1. Starte **24** mit dieser Version. Prüfe danach unter **14**, ob der gemeinsame Test bestanden ist. Ein reiner GPU-Test, ein alter Bericht oder eine Simulation reicht für den Autostart nicht aus.
+2. Mit **25** kannst du das Profil vorab ausprobieren. Beende die Sitzung mit `Strg+C`. Starte vor dem Speichern keinen anderen Test, der den Bericht ersetzt.
+3. Wähle **27**. Prüfe das angezeigte Ergebnis. Bestätige `STOCK` nur bei einer tatsächlich unveränderten CPU. Mit `JA` richtest du den Dienst für den nächsten Systemstart ein. Er nutzt die geprüfte CPU-Kurve samt Taktgrenze, die WGP-Maske und die GPU-Kurve. Deine ursprüngliche TT-Datei bleibt erhalten.
+4. Bei jedem Start prüft der Dienst den gespeicherten Stand und die Hardware. Er wiederholt die CPU-Prüfungen aus **25** und nach dem Neustart mindestens eine Minute GPU-Last. Das kann mehrere Minuten dauern. Unter **14** siehst du den letzten Status. `ENABLED` bedeutet eingerichtet, `CHECKING` bedeutet Prüfung läuft und `ACTIVE` bedeutet, dass die Überwachung angelaufen ist. Prüfe bei Zweifeln auch den tatsächlichen Dienststatus.
+
+```bash
+systemctl status bc250-cu-autotest-suite.service
+journalctl -b -u bc250-cu-autotest-suite.service
+```
+
+**Autostart entfernen.** Wähle **28** und bestätige mit `JA`. Der Dienst beendet die laufende Sitzung und versucht, die Einstellungen vom Start der Sitzung wiederherzustellen. Damit entfernst du auch die Startautomatik. Verwende **28** vor weiteren Tests, einem Update oder der Deinstallation. Die Menüpunkte **10**, **15** und **17** gelten weiterhin für separat geprüfte GPU-Profile.
+
+**Falls der Rechner beim Start hängen bleibt**, ergänze die Kernelzeile im Bootmenü einmalig um `systemd.mask=bc250-cu-autotest-suite.service`. Starte neu und entferne den Autostart mit **28**. Sieh unter **9** und **14** nach. Eine verbliebene Sperre verhindert den nächsten automatischen Versuch. Kläre zuerst die Ursache. Nutze bei einem verbliebenen TT-Profil **19** und quittiere die Sperre erst danach mit **26**. Nach einem harten Absturz lässt sich die Rückstellung nicht bestätigen. Wenn du das Herunterfahren abgebrochen hast und `TT_STOP_PENDING` siehst, kann TT noch die Testkurve verwenden. Starte keine Last. Entferne den Dienst mit **28**, stelle TT mit **19** zurück und prüfe den Systemzustand, bevor du weitermachst.
+
 ## Nach einer Unterbrechung
 
 Um den Test abzubrechen, drücke `Strg+C`. Warte, bis das Programm die vorherigen Einstellungen wiederhergestellt hat. Wenn der Rechner einfriert oder du die Wiederherstellung nicht überprüfen kannst, starte ihn neu. Öffne danach mit `./start.sh` wieder das Menü.
@@ -478,7 +534,9 @@ Erst wenn die Ursache geklärt ist, bestätige **26**. Das Programm archiviert d
 
 <a name="alle-21-funktionen"></a>
 
-## Alle 26 Funktionen
+<a name="alle-26-funktionen"></a>
+
+## Alle 28 Funktionen
 
 Die Nummer links wählst du im Menü. Alternativ kannst du den Befehl aus der dritten Spalte im Projektordner ausführen. Er beendet das Programm nach einer Aktion. Lies vorher, welche Voraussetzungen gelten. **Wenn du die CPU-Spannung bereits gesenkt hast, bestätige niemals `STOCK`.**
 
@@ -510,8 +568,22 @@ Die Nummer links wählst du im Menü. Alternativ kannst du den Befehl aus der dr
 | 24 | Gesamtlauf mit CPU-UV, CU, GPU-Takt und Mischlast | `./start.sh suite` | Zuerst testet das Programm die CPU, dann die GPU und zum Schluss beide zusammen. Der CPU-Takt wird dabei nicht über den Ausgangstakt angehoben. |
 | 25 | Geprüftes Profil bis Strg+C verwenden | `./start.sh cpu-live` | Du nutzt vorübergehend das letzte passende Profil. Mit Strg+C stellst du die vorherigen Werte wieder her. |
 | 26 | Absturzsperre prüfen und quittieren | `./start.sh unlock` | Kläre zuerst, warum der Test gesperrt ist. Bestätige erst danach und starte einen neuen Test. |
+| 27 | Gesamtprofil beim Systemstart anwenden | `./start.sh suite-install` | Nur nach bestandenem Test **24**. Prüfe vor dem Bestätigen den Abschnitt zum [Autostart](#gesamtprofil-nach-dem-einschalten-verwenden). |
+| 28 | Gesamtprofil stoppen und Autostart entfernen | `./start.sh suite-remove` | Beendet den Dienst und entfernt den Autostart. Prüfe nach einem Fehler **9** und **14**. |
 
 Ein WGP besteht aus zwei Recheneinheiten (Compute Units, kurz CU). Die Maske legt fest, welche WGPs aktiv sind. TT steht hier für den Cyan Skillfish TT-Governor.
+
+### Wie prüft der Autotest die zusätzlichen CUs?
+
+Die 24 ab Werk aktiven CUs bleiben während der Suche eingeschaltet. Das Programm prüft bei 1500 MHz zunächst jedes der bis zu acht zusätzlichen WGPs einzeln. Ein WGP umfasst zwei CUs. Der [BC-250 Live Manager](https://github.com/WinnieLV/bc250-cu-live-manager#understanding-the-wgp-table) schaltet sie gemeinsam.
+
+Ein Beispiel zeigt, warum sich die Gegenprobe lohnt. Wenn nur eine der beiden Shader Engines ein zusätzliches WGP bekommt, kann die andere den Durchsatz begrenzen. Dann sind 26 aktive CUs womöglich kaum schneller als 24. Mit einem zusätzlichen WGP auf jeder Seite können 28 CU trotzdem mehr leisten. Das ist eine mögliche Erklärung aus [Messungen an anderen BC-250](https://github.com/studebaker8/project-ariel/blob/main/arieltune/docs/bc250-cu-map.md). Wie dein Board reagiert, zeigt erst der Test.
+
+**CHECK** bedeutet, dass die Rechnung stimmte, der Durchsatz allein aber keine klare Aussage erlaubt. Das Programm probiert möglichst ausgewogene Gruppen aus. Für eine Freigabe müssen die Gruppe, der Langtest und die Gegenproben bestehen. Bei einer Gegenprobe nimmt das Programm jeweils ein WGP heraus und vergleicht den Durchsatz. Ein Rechenfehler bleibt ein Fehler.
+
+**Optionaler Blick auf die Ausführung.** Wenn HIP und HIPRTC für gfx1013 verfügbar sind, liest ein zusätzlicher Test für jede Rechnung die Hardwarekennung vor und nach der Ausführung und vergleicht alle 131.072 Ergebnisse mit der CPU. Im Bericht steht für jede geprüfte Maske, wie viele SIMD-Kennungen beobachtet wurden. Die Rohwerte findest du in `state.json` unter `waves`. Die vier Zahlen stehen für Shader Engine, Shader Array, WGP und SIMD. Wechselt die Kennung während der Rechnung, zählt sie nicht für die Abdeckung.
+
+Bei `SIMD N/A` fehlen die Bibliotheken. Dann laufen die bisherigen OpenGL- und Vulkan-Prüfungen mit den neuen Gruppenvergleichen weiter. Bei unvollständiger Abdeckung oder einem Fehler der vorhandenen Laufzeit bricht die Messung ab. Der Test kann weder eine einzelne CU erzwingen noch aus einer SIMD-Nummer zuverlässig einen physischen CU-Defekt ableiten. Die [Registerfelder von GFX10.1](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/amd/include/asic_reg/gc/gc_10_1_0_sh_mask.h) und die [HIP-Laufzeitkompilierung](https://rocm.docs.amd.com/projects/HIP/en/develop/how-to/hip_rtc.html) bilden die Grundlage. Dieser Teil ist am Gerät noch ungeprüft.
 
 ### CPU-Spannung, Temperatur und gemeinsamer Belastungstest
 
@@ -571,12 +643,12 @@ Die folgenden Werte gelten für die Standardeinstellungen. Wenn du die Grenzen �
 Nur **23** testet einen höheren CPU-Takt. Dafür muss die niedrigere Spannung den Test bestanden haben. Das Programm rechnet bei der niedrigsten bestandenen Kurvenstufe eine Reserve ein. Reicht sie nicht, fällt der Versuch aus. Andernfalls steigt der Takt in Schritten von 25 MHz bis höchstens 3600 MHz. Für den Alltag empfiehlt das Programm eine Stufe unter dem besten Ergebnis, mindestens aber den Ausgangstakt der erfolgreichen Testreihe.
 
 <details>
-<summary>Beta 0.52 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
+<summary>Beta 0.6 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
 
 Wähle **24** und plane mehrere Stunden ein. Die Restzeit im Menü umfasst nur die bisher geplanten Lastphasen. Abkühlpausen, weitere WGP-Kombinationen, Vulkan-Tests und Wiederholungen können den Lauf verlängern.
 
 1. Vor dem CPU-Langtest wechselt das Programm dreimal zwischen zwei Sekunden Pause und sechs Sekunden Last mit Rechenprüfung. Bleibt der CPU wenig Abstand zur Temperaturgrenze, senkt es die GPU-Abschaltgrenze im separaten GPU-Test um bis zu 3 °C. Es überwacht weiterhin beide Sensoren und lässt die Lüftersteuerung unverändert.
-2. Der Test beginnt mit 24 CU. Jedes weitere WGP bringt zwei CU mit. Das Programm fügt nur WGPs hinzu, die einzeln bestanden haben. Auch kleinere Kombinationen bleiben im Vergleich. Jede Maske muss ihren eigenen Langtest bestehen. Durch Gegenproben prüft das Programm, welchen Beitrag jedes WGP leistet.
+2. Der Test beginnt mit 24 CU. Jedes weitere WGP bringt zwei CU mit. Für die Gruppenversuche kommen nur WGPs ohne Rechenfehler infrage. Auch kleinere Kombinationen bleiben im Vergleich. Jede Maske muss ihren eigenen Langtest bestehen. Durch Gegenproben prüft das Programm, welchen Beitrag jedes WGP leistet.
 3. Der OpenGL-Test zeichnet ein Bild mit 1920 × 1080 Pixeln im Hintergrund. Die CPU prüft Stichproben. Bei längeren Tests misst das Programm in bis zu drei Zeitfenstern. Als Vergleich dienen 24 CU bei 1500 MHz mit denselben CPU-Einstellungen. Die Bildrate gilt nur für diesen Shader. In Spielen können Bildrate und Stromverbrauch anders ausfallen.
 
    Liegen zwei Ergebnisse höchstens 2 % auseinander, gewinnt die Einstellung mit mehr Abstand zur Temperaturgrenze. Bei schwankenden Messwerten oder wenig Temperaturreserve gilt das bis 5 %. Bei Gleichstand entscheidet zuerst der niedrigere Takt, dann die kleinere Maske.
@@ -587,11 +659,11 @@ Wähle **24** und plane mehrere Stunden ein. Die Restzeit im Menü umfasst nur d
 
 Wenn Profil, System und Programmversion vergleichbar sind, zeigt der nächste Lauf die Unterschiede an. Liegt die Temperatur mindestens 5 °C höher, prüfe auch die Raumtemperatur und die Kühlung.
 
-Bei einem bestätigten GPU-Startprofil dieser Version überwacht das Programm in den ersten 60 Sekunden des Dienstes die Sensoren, den Kernel und gegebenenfalls die CU-Maske. Den letzten Startstatus siehst du unter **14**. Nach einem Neustart prüft **25** das gemeinsame Profil zusätzlich eine Minute unter GPU-Last. Die Startkennung unterscheidet nicht zwischen Warm- und Kaltstart. Beim Hochfahren ändert das Programm keine CPU-Einstellungen. Ältere Dienste bleiben unverändert.
+Bei einem bestätigten GPU-Startprofil dieser Version überwacht das Programm in den ersten 60 Sekunden des Dienstes die Sensoren, den Kernel und gegebenenfalls die CU-Maske. Den letzten Startstatus siehst du unter **14**. Nach einem Neustart prüft **25** das gemeinsame Profil zusätzlich eine Minute unter GPU-Last. Die Startkennung unterscheidet nicht zwischen Warm- und Kaltstart. Nur wenn du **27** eingerichtet hast, lädt der Autotest beim Start auch CPU-Einstellungen. Ältere Dienste bleiben unverändert.
 
 </details>
 
-Unter `/var/lib/bc250-cu-autotest` findest du den Testverlauf in `cpu-last.json` und die CPU-Freigabe in `processor.json`. Mit **25** prüfst du erneut, ob das Profil zum System passt. Nach einem bestandenen Gesamtlauf wird auch der zugehörige GPU-Entwurf aktiv. Mit `Strg+C` stellst du die bisherigen Werte wieder her. Die CPU-Einstellungen werden beim Hochfahren nicht automatisch übernommen.
+Unter `/var/lib/bc250-cu-autotest` findest du den Testverlauf in `cpu-last.json` und die CPU-Freigabe in `processor.json`. Mit **25** prüfst du erneut, ob das Profil zum System passt. Nach einem bestandenen Gesamtlauf wird auch der zugehörige GPU-Entwurf aktiv. Mit `Strg+C` stellst du die bisherigen Werte wieder her. Für den automatischen Start des Gesamtprofils gibt es **27**.
 
 Wenn du die GPU unabhängig von der CPU einstellen möchtest, verwende **8**. Ist der Gesamtlauf abgestürzt, kläre die Ursache, bevor du die Sperre aufhebst und von vorn beginnst.
 
@@ -662,7 +734,7 @@ Lies die Zeile `SE0.SH1` von links nach rechts. In Spalte 4 steht PASS. Für **1
 
 Zuerst muss die Referenz mit 24 CU fehlerfrei laufen. Der OpenGL-Test vergleicht Stichproben mit Werten, die Python berechnet hat. Vulkan vergleicht Rechenergebnisse mit der CPU und prüft, ob wiederholt gezeichnete Bilder voneinander abweichen.
 
-Jedes zusätzliche WGP muss den Durchsatz um mehr als 2 % steigern. Der Zuwachs muss außerdem größer sein als das Dreifache der Summe der medianen absoluten Abweichungen. So berücksichtigt der Test, wie stark die Messwerte schwanken. Zum Vergleich entfernt das Programm nacheinander jedes WGP aus der Gruppe und misst erneut. Das ist ein indirekter Nachweis. Treiber, Temperaturregelung und Programme im Hintergrund können das Ergebnis beeinflussen.
+Die Gruppe muss gegenüber 24 CU pro zusätzlichem WGP mehr als 2 % gewinnen. Bei der Gegenprobe muss die vollständige Gruppe mehr als 2 % schneller sein als die verkleinerte. Der Zuwachs muss außerdem größer sein als das Dreifache der Summe der medianen absoluten Abweichungen. So berücksichtigt der Test, wie stark die Messwerte schwanken. Zum Vergleich entfernt das Programm nacheinander jedes WGP aus der Gruppe und misst erneut. Das ist ein indirekter Nachweis. Treiber, Temperaturregelung und Programme im Hintergrund können das Ergebnis beeinflussen.
 
 - **PASS** gilt nur für die geprüfte Last.
 - **FAIL** bedeutet, dass die Überprüfung fehlgeschlagen ist.
@@ -672,7 +744,7 @@ Jedes zusätzliche WGP muss den Durchsatz um mehr als 2 % steigern. Der Zuwachs 
 
 Keine dieser Meldungen beweist einen Hardwaredefekt. Steht bei Leistung oder Spannung `null`, fehlt der Messwert.
 
-Bei einem regulären Abbruch stellt das Programm die gesicherten Register wieder her. Friert der Rechner ein, starte neu und prüfe **9**. Bleibt nach einem Prozessabbruch ein TT-Profil aktiv, wähle zuerst **19**. Starte bei unklarem Registerzustand neu. Wenn sich das System geändert hat, beginne einen neuen Test. Beim Hochfahren startet kein Test von selbst. Vor jedem Maskenwechsel und vor dem Zurückstellen speichert das Programm den Zustand jeweils in einem unteilbaren Schreibvorgang.
+Bei einem regulären Abbruch stellt das Programm die gesicherten Register wieder her. Friert der Rechner ein, starte neu und prüfe **9**. Bleibt nach einem Prozessabbruch ein TT-Profil aktiv, wähle zuerst **19**. Starte bei unklarem Registerzustand neu. Wenn sich das System geändert hat, beginne einen neuen Test. Beim Hochfahren laufen nur die ausdrücklich eingerichteten Startprüfungen. Vor jedem Maskenwechsel und vor dem Zurückstellen speichert das Programm den Zustand jeweils in einem unteilbaren Schreibvorgang.
 
 </details>
 
@@ -706,7 +778,11 @@ Prüfe die angezeigte Version. Kontrolliere dann mit **2** die Temperaturen und 
 
 ## Stand der Tests vom 02.01.2027
 
-In **Beta 0.52** testet das Programm GPU-Takte bis 2000 MHz. Bei der Feinsuche ändert es die Spannung in Schritten von 5 mV. Die Vergleiche mit Vulkan und OpenGL zeigen, wie die GPU bei diesen Tests abschneidet. Die Bildrate in deinem Spiel kann anders ausfallen.
+In Beta 0.6 kommen die Gegenproben mit ausgeglichenen Shader Engines, die optionale SIMD-Messung und der überwachte Autostart über **27** und **28** hinzu. Die lokalen Tests prüfen unter anderem den Ablauf von **24** bis zum Startdienst, die Sperre nach einem Abbruch und die Rückstellung. Echte Neustarts, die Hardware-Kennungen und die Temperaturüberwachung am BC-250 stehen noch aus.
+
+Die Simulation mit zwei unterschiedlich ausgelasteten Shader Engines erreichte mit acht fehlerfreien zusätzlichen WGPs 40 CU. Ohne messbaren Gruppengewinn blieb sie bei 24 CU. Diese Zahlen sind keine Messungen an einer echten GPU.
+
+In **Beta 0.6** testet das Programm GPU-Takte bis 2000 MHz. Bei der Feinsuche ändert es die Spannung in Schritten von 5 mV. Die Vergleiche mit Vulkan und OpenGL zeigen, wie die GPU bei diesen Tests abschneidet. Die Bildrate in deinem Spiel kann anders ausfallen.
 
 Wenn du Strg+C drückst, wartet das Programm, bis alle Lastprozesse beendet sind. Eine Sperre verhindert, dass die CPU-Last danach verspätet startet. Während die GPU und TT auf die vorherigen Einstellungen zurückkehren, läuft die Temperaturüberwachung weiter.
 
@@ -737,7 +813,7 @@ Die Sprache richtet sich nach der Terminaleinstellung `LANG`. Beginnt der Wert m
 
 Bei Direktaufrufen von **6**, **7** und **8** legst du die Dauer mit `--minutes` fest. Ohne Angabe gelten 15 Minuten. Bei **7** testest du standardmäßig 24 CU. Mit `--best` verwendest du die geprüfte Maske.
 
-Die [Menütabelle](#alle-26-funktionen) enthält alle Direktbefehle. Für **13** die WGP-Kennung angeben, zum Beispiel `./start.sh single 0.1.4`. Für **8** funktioniert auch `./start.sh tune`.
+Die [Menütabelle](#alle-28-funktionen) enthält alle Direktbefehle. Für **13** die WGP-Kennung angeben, zum Beispiel `./start.sh single 0.1.4`. Für **8** funktioniert auch `./start.sh tune`.
 
 Gesamtlauf ohne Hardware simulieren
 

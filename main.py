@@ -39,7 +39,9 @@ ACTIONS = {
     "cpu-oc": ("CPU-Takt mit Undervolting testen", "Test CPU overclock with undervolting"),
     "suite": ("Gesamtlauf mit CPU-UV, CU, GPU-Takt und Mischlast", "Complete run with CPU UV, CU, GPU clocks and mixed load"),
     "cpu-live": ("Geprüftes Profil bis Strg+C verwenden", "Use verified profile until Ctrl+C"),
-    "unlock": ("Absturzsperre prüfen und quittieren", "Review and acknowledge crash lock")}
+    "unlock": ("Absturzsperre prüfen und quittieren", "Review and acknowledge crash lock"),
+    "suite-install": ("Gesamtprofil beim Systemstart anwenden", "Apply combined profile at boot"),
+    "suite-remove": ("Gesamtprofil stoppen und Autostart entfernen", "Stop combined profile and remove startup service")}
 
 
 def tr(de,en):
@@ -82,6 +84,9 @@ def report(data):
              "SPI "+str(data.get("original",base)[:4])]
     if data["hardware"].get("simulation"):
         lines.insert(0,"*** SIMULATION ***")
+    if any(row["status"]=="CHECK" for row in rows.values()):
+        lines.append(tr("CHECK = fehlerfrei, Leistungsgewinn einzeln unklar. Nur der Gruppentest entscheidet.",
+                        "CHECK = no errors, gain unclear in isolation. Requires a group test."))
     mode=data["plan"]["mode"]
     if mode in ("reference","long","undervolt"):
         lines.append(mode)
@@ -98,6 +103,14 @@ def report(data):
                 cells.append(status if n in hidden(base) else "D")
             lines.append(f"SE{r//2}.SH{r%2}     "+"".join(f"{x:>10}" for x in cells))
     for k,row in rows.items():
+        if "waves" in row:
+            waves=row["waves"]
+            if waves.get("unavailable"):
+                if not any("SIMD N/A" in line for line in lines):
+                    lines.append("SIMD N/A — "+waves["unavailable"])
+            else:
+                lines.append(f"{k} HW_ID1 SIMD {len(waves['hits'])}/{row['cu']*2} "
+                             f"Δ {waves['changed']} ERR {waves['errors']}")
         if row["status"]!="PASS":
             lines.append(f"{k} {row['status']} {row.get('reason','')}")
     if data.get("active") or data.get("last_incident"):
@@ -279,7 +292,7 @@ def main():
         raise Stop("CPU / fixed plan")
     if args.action=="resume" and (args.minutes is not None or args.best or args.clocks):
         raise Stop(tr("Fortsetzung verwendet den gespeicherten Testplan.","Resume uses the saved test plan."))
-    if args.dry_run and args.action in ("sensors","check","unlock"):
+    if args.dry_run and args.action in ("sensors","check","unlock","suite-install","suite-remove"):
         raise Stop("--dry-run quick | full | tune")
     if args.dry_run or args.action=="demo":
         print("*** SIMULATION ***")
@@ -329,13 +342,34 @@ def main():
         os.environ.pop(key,None)
     os.umask(0o077)
     hw.ROOT.mkdir(mode=0o700,exist_ok=True)
-    lock=(hw.ROOT/"lock").open("a")
-    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    import suiteboot
+    if args.action=="suite-remove":
+        confirm(args.action)
+        suiteboot.disable()
+    # Während der Dienst die Schreibsperre hält, bleiben atomare Berichte lesbar.
+    if args.action not in ("last","report"):
+        lock=(hw.ROOT/"lock").open("a")
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            if suiteboot.installed():
+                raise Stop(tr("Gesamtprofil aktiv. Beende es zuerst mit 28.",
+                              "The combined profile is active. Stop it with 28 first."))
+            raise
+        if args.action=="suite-remove":
+            suiteboot.removed()
+            return
+        if suiteboot.installed():
+            raise Stop(tr("Entferne zuerst mit 28 den Autostart des Gesamtprofils.",
+                          "Remove the combined startup profile with 28 first."))
+        if args.action=="suite-install":
+            suiteboot.install(confirm,DE)
+            return
     path=hw.ROOT/"state.json"
     import sentinel
     action=args.action
     if action in ("last","report","unlock"):
-        for name in ("boot","curve"):
+        for name in ("boot","curve","suite"):
             proof=hw.ROOT/(name+"-check.json")
             if proof.exists():
                 item=json.loads(proof.read_text())
@@ -384,6 +418,7 @@ def main():
         if hw.OVERRIDE.exists() or hw.TEMP.exists() or hw.FIXED.exists():
             confirm(action)
             hw.reset_clock()
+        suiteboot.recovered()
         return
     if action=="remove":
         confirm(action)
@@ -415,8 +450,8 @@ def main():
         plan=plan_for(args)
         plan["suite"]=action=="suite"
         board=hw.Board(plan)
-        print(tr("CPU-Experiment. Dauerhafter Hardwaredefekt möglich. Kein CPU-Autostart.",
-                 "Experimental CPU changes can permanently damage hardware. No CPU autostart."))
+        print(tr("CPU-Experiment. Dauerhafter Hardwaredefekt möglich. CPU-Autostart nur über 27.",
+                 "Experimental CPU changes can permanently damage hardware. CPU startup only via 27."))
         prepared=supervisor.prepare(board,action,hw.ROOT,DE)
         confirm(action)
         if action=="cpu-live":

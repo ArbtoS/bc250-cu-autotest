@@ -119,6 +119,14 @@ def profile(raw, mhz):
     return output.encode()
 
 
+def tt_stopping():
+    """Nur beim Herunterfahren mit bereits eingeplantem TT-Stopp keinen Neustart anfordern."""
+    if run("systemctl","show","-p","SystemState","--value")!="stopping":
+        return False
+    jobs=run("systemctl","list-jobs","--no-legend","--no-pager")
+    return any(line.split()[1:3]==[TT+".service","stop"] for line in jobs.splitlines())
+
+
 def reset_clock():
     """Nur das eigene flüchtige Drop-in entfernen. Originaldatei bleibt unverändert."""
     OVERRIDE.unlink(missing_ok=True)
@@ -413,7 +421,15 @@ class Board:
                 self.voltage_table=None
                 if self.watch:
                     self.watch.gpu_reader=None
-                reset_clock()
+                if getattr(self,"boot_service",False) is True and tt_stopping():
+                    # TT ist nach uns zum Stoppen eingeplant. Ein restart würde
+                    # mit shutdown.target kollidieren. Sein Bind-Mount endet mit TT.
+                    OVERRIDE.unlink(missing_ok=True)
+                    # /run wird beim Neustart geleert. Bei einem abgebrochenen
+                    # Shutdown bleibt TEMP für Menü 19 und als Testsperre bestehen.
+                    self.tt_shutdown=True
+                else:
+                    reset_clock()
                 if CONFIG.read_bytes()!=self.raw:
                     raise Stop("TOML")
                 self.fixed=None
@@ -451,6 +467,8 @@ class Board:
         if state!=expected or any(active(x) for x in CONFLICTS):
             raise Stop("governor")
         self.sample()
+        if getattr(self,"cancel_live",None):
+            self.cancel_live()
 
     def cursor(self):
         text = run("journalctl","-k","-b","-n","1","--show-cursor","--no-pager")
@@ -508,14 +526,43 @@ class Board:
                 raise Stop("process "+str(process.returncode)+" "+text[-400:])
             return text
 
+    def wave_check(self,row,cursor,samples):
+        """Fehlende HIP-Bibliotheken offen kennzeichnen, nie eine Messung vortäuschen."""
+        import wavecheck
+        if getattr(self,"wave_available",None) is False:
+            row["waves"]={"unavailable":"HIP/HIPRTC"}
+            return 0
+        source_text=Path(__file__).with_name("wavecheck.py").read_text("utf8")
+        output=self.child(["python3","-I","-c",source_text],TIMEOUT,row,cursor,samples)
+        data=json.loads(output.splitlines()[-1])
+        row["waves"]=data
+        if data.get("unavailable")=="HIP/HIPRTC" and getattr(self,"wave_available",None) is None:
+            self.wave_available=False
+            print("HIP/HIPRTC — SIMD N/A",flush=True)
+            return 0
+        if data.get("unavailable"):
+            raise Stop("HIP coverage lost")
+        self.wave_available=True
+        if data["errors"]:
+            return sum(data["errors"].values())
+        if not wavecheck.coverage(data,row["mask"]):
+            raise Stop("SIMD coverage / HW_ID1")
+        print("HW_ID1 SIMD",len(data["hits"]),flush=True)
+        return 0
+
     def test(self,row,duration):
         """ALU-Last, CPU-Golden-Vergleich und Grafikpipeline mit laufender Überwachung."""
         cursor = self.before
         self.journal(cursor,row)
-        start = time.monotonic()
         samples, rates, deviations = [], [], []
         errors = 0
         frames=[]
+        if row["phase"] in ("reference","single","group","soak","control","dynamic"):
+            errors=self.wave_check(row,cursor,samples)
+            if errors:
+                return dict(errors=errors,rate=0,mad=0)
+        # Die HIP-Kompilierung und der CPU-Vergleich zählen nicht zur Lastdauer.
+        start=time.monotonic()
         while True:
             if row["phase"]=="dynamic":
                 # Echte Lastwechsel bei laufendem Governor erzwingen und nachweisen.
@@ -526,7 +573,7 @@ class Board:
                 row.setdefault("idle_mhz",[]).append(idle)
             first = len(samples)
             block = min(duration,30)
-            output = self.child(["python3","-I",str(Path("load.py").resolve()),str(block)],
+            output = self.child(["python3","-I","-c",Path(__file__).with_name("load.py").read_text("utf8"),str(block)],
                                 block+20,row,cursor,samples)
             result=json.loads(output.splitlines()[-1])
             clocks=[s["mhz"] for s in samples[first+4:]]
@@ -555,7 +602,7 @@ class Board:
                     and len(frames)<(3 if duration>=900 else 1)
                     and time.monotonic()-start>=duration*len(frames)/3):
                 from gaming import FRAME_SECONDS
-                raster=self.child(["python3","-I",str(Path("load.py").resolve()),str(FRAME_SECONDS),"raster"],
+                raster=self.child(["python3","-I","-c",Path(__file__).with_name("load.py").read_text("utf8"),str(FRAME_SECONDS),"raster"],
                                   FRAME_SECONDS+20,row,cursor,samples)
                 frame=json.loads(raster.splitlines()[-1])
                 errors+=frame["errors"]

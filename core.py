@@ -1,11 +1,12 @@
 """Planung und dauerhafte Protokollierung. Identischer Ablauf für Hardware und Simulation."""
 import itertools
+import math
 import json
 import os
 import time
 from pathlib import Path
 
-VERSION = "Beta 0.52"
+VERSION = "Beta 0.6"
 MAX_GPU = 2000  # MHz, Obergrenze für Test und Freigabe auf allen Boards
 CLOCKS = [1500, 1600, 1700, 1850, MAX_GPU]
 FAIL_LIMIT = 3  # aufeinanderfolgende Rechenfehler, dann keine weitere Kombination starten
@@ -56,6 +57,10 @@ def hidden(base):
 
 def credible(ref, sample, count):
     """Indirekter Lastnachweis. Ein Gewinn innerhalb der Streuung genügt nicht."""
+    for item in (ref,sample):
+        if (not math.isfinite(item["rate"]) or item["rate"]<=0 or
+                not math.isfinite(item["mad"]) or item["mad"]<0):
+            raise Stop("GPU throughput / invalid sample")
     return sample["rate"] - ref["rate"] > max(
         GAIN*count*ref["rate"], 3*(ref["mad"]+sample["mad"]))
 
@@ -156,7 +161,10 @@ class Session:
                 if self.failures>=FAIL_LIMIT:
                     raise Stop("repeated verification errors")
             elif extra and not credible(ref, result, len(extra)):
-                row.update(status="SUSPECT", reason="throughput")
+                # Beim Einzelvergleich kann die schwächere Engine den Gewinn verdecken.
+                # Die Kontrolle ist nur ein Vergleichswert, nie ein Freigabenachweis.
+                status="CHECK" if phase in ("single","control") else "SUSPECT"
+                row.update(status=status, reason="throughput")
             else:
                 row["status"] = "PASS"
                 self.failures=0
@@ -262,6 +270,51 @@ class Session:
             self.data["finished"] = True
             self.save()
 
+    def build_group(self,mhz,tested,reference):
+        """Zuerst passend zur schwächeren Engine ergänzen, bei Gleichstand paarweise.
+
+        Nur gültige Messungen ohne Rechenfehler dürfen antreten. Bei fehlendem
+        Einzelgewinn nie die komplette Auswahl auf Verdacht gleichzeitig aktivieren.
+        """
+        accepted=[]
+        rejected=[]
+        remaining=list(tested)
+        while remaining:
+            current=mask(self.hw.base,accepted)
+            def imbalance(names):
+                bits=mask(current,names)
+                return abs(sum(v.bit_count() for v in bits[:2])-sum(v.bit_count() for v in bits[2:]))
+            # Bei gleicher Balance möglichst kleine Schritte. Im zweiten Versuch
+            # auch andere Partner testen, damit ein schlechtes Paar nicht alle sperrt.
+            options=[(n,) for n in remaining if
+                     self.rows[f"{mhz}/single/{n}"]["status"]=="PASS" or accepted]
+            waiting={n for n in remaining if self.rows[f"{mhz}/single/{n}"]["status"]=="CHECK"}
+            options.extend((a,b) for a,b in itertools.product(
+                [n for n in remaining if n[0]=="0"],[n for n in remaining if n[0]=="1"])
+                if a in waiting or b in waiting)
+            # Nach einem Fehler zuerst eine disjunkte Ergänzung wählen. Ein
+            # fehlerhaftes Paar nicht dreimal nur mit anderem Partner belasten.
+            def priority(add):
+                overlap=sum(len(set(add)&bad) for bad in rejected)
+                return (overlap,imbalance(add),len(add))
+            for add in sorted(options,key=priority):
+                attempt=sorted(accepted+list(add))
+                if any(bad.issubset(attempt) for bad in rejected):
+                    continue
+                if len(attempt)==1:
+                    status=self.rows[f"{mhz}/single/{attempt[0]}"]["status"]
+                else:
+                    status=self.trial("group",mhz,attempt,reference)["status"]
+                if status=="PASS":
+                    accepted=attempt
+                    remaining=[n for n in remaining if n not in add]
+                    break
+                if status in ("FAIL","SKIP"):
+                    rejected.append(set(attempt))
+            else:
+                break
+        return accepted,rejected
+
     def scan_clocks(self,clocks,candidates,single):
         """WGP-Stufen einmal prüfen und vor Beginn der Spannungssuche abschließen."""
         if self.plan.get("total") and not hasattr(self.hw,"standard"):
@@ -310,26 +363,20 @@ class Session:
             # Nach hartem Abbruch kein automatischer Neuversuch mit höherem Takt.
             blocked = {n for r in self.rows.values()
                        if r.get("interrupted") or r["status"] in ("CRASH","TIMEOUT")
-                       or (r["phase"]=="single" and r["status"]!="PASS")
+                       or (r["phase"]=="single" and r["status"] not in ("PASS","CHECK"))
                        for n in r["extra"]}
-            good = [n for n in candidates if n not in blocked and
-                    self.trial("single", mhz, [n], reference)["status"] == "PASS"]
+            # Ein unauffälliger Einzeltest ohne Durchsatzgewinn darf in einer
+            # ausgeglichenen Gruppe antreten. Er allein gibt keine Maske frei.
+            tested = [n for n in candidates if n not in blocked and
+                      self.trial("single",mhz,[n],reference)["status"] in ("PASS","CHECK")]
             if single:
                 continue
-            # Immer nur ein WGP hinzufügen. Eine unverträgliche Kombination wird
-            # auch dann übersprungen, wenn weitere Einheiten dazukommen.
-            accepted=[]
-            rejected=[]
-            for unit in good:
-                attempt=accepted+[unit]
-                if len(attempt)==1 or self.trial("group",mhz,attempt,reference)["status"]=="PASS":
-                    accepted=attempt
-                else:
-                    rejected.append(set(attempt))
-            good=accepted
+            good,rejected=self.build_group(mhz,tested,reference)
             for count in range(len(good), -1, -1):
                 for subset in itertools.combinations(good, count):
                     # Eine bereits fehlerhafte Kombination nicht noch einmal belasten.
+                    if len(subset)==1 and self.rows[f"{mhz}/single/{subset[0]}"]["status"]!="PASS":
+                        continue
                     if any(bad.issubset(subset) for bad in rejected):
                         continue
                     if self.trial("group", mhz, subset, reference)["status"] != "PASS":
@@ -346,7 +393,7 @@ class Session:
                         for name in subset:
                             reduced = tuple(n for n in subset if n!=name)
                             control = self.trial("control",mhz,reduced,reference)
-                            if (control["status"]!="PASS" or not credible(
+                            if (control["status"] not in ("PASS","CHECK") or not credible(
                                     control["measurements"][0],full,1)):
                                 final.update(status="SUSPECT",reason="control "+name)
                                 self.save()

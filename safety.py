@@ -157,6 +157,8 @@ class Watch:
         while True:
             self.check()
             now=time.monotonic()
+            if getattr(self.board,"cancel_live",None):
+                self.board.cancel_live()
             if now-started>=COOL_TIMEOUT:
                 raise Stop("THERMAL cooldown timeout")
             sample=self.board.temperatures()

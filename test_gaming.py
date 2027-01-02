@@ -182,6 +182,7 @@ class Gaming(unittest.TestCase):
         board=Mock()
         board.plan=self.board.plan
         board.fixed=(1500,800)
+        board.wave_check.return_value=0  # Der Test misst die drei Rasterfenster.
         bursts=[]
         def child(args,timeout,row,cursor,samples):
             samples.extend([dict(mhz=1500,mv=800,cpu=53,gpu=55)]*10)

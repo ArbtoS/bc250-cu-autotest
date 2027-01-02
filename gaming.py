@@ -64,7 +64,7 @@ def select(session,maximum,reference):
             raise Stop("GPU alternative soak")
         for unit in extra if len(extra)>1 else []:
             small=session.trial("control",f,[n for n in extra if n!=unit],reference)
-            if small["status"]!="PASS" or not credible(small["measurements"][0],run["measurements"][0],1):
+            if small["status"] not in ("PASS","CHECK") or not credible(small["measurements"][0],run["measurements"][0],1):
                 raise Stop("GPU alternative control")
         options=[maximum,run]
     else:

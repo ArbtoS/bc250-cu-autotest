@@ -24,6 +24,7 @@ class VoltageTests(unittest.TestCase):
     def block(self,readings):
         """Die zuvor vom Median verdeckte Spitze in die Lastprüfung einspeisen."""
         board=Mock(plan={},fixed=(2000,950))
+        board.wave_check.return_value=0  # Hier nur den Spannungspfad prüfen.
         def child(args,timeout,row,cursor,samples):
             samples.extend(dict(mhz=2000,mv=v,cpu=53,gpu=55) for v in readings)
             return json.dumps(dict(rate=123,mad=1,errors=0,renderer="demo"))

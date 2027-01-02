@@ -2,14 +2,15 @@
 
 # BC-250 CU Autotest · Beta 0.52
 
-[**Anleitung**](https://github.com/ArbtoS/bc250-cu-autotest#anleitung) · [Alle 26 Menüpunkte](https://github.com/ArbtoS/bc250-cu-autotest#alle-26-funktionen)
+[**Anleitung**](https://github.com/ArbtoS/bc250-cu-autotest#anleitung) · [Alle 26 Menüpunkte](https://github.com/ArbtoS/bc250-cu-autotest#alle-26-funktionen) · [Direktbefehle und Sprache](https://github.com/ArbtoS/bc250-cu-autotest#direktbefehle-und-sprache)
 
-Das Werkzeug prüft CPU-Undervolting, WGP-Belegung und GPU-Takt für einen einzelnen BC-250 mit Bazzite und TT-Governor. Die Softwaretests verwenden simulierte Register. Die Hardwareprüfung steht aus. **Live-Änderungen können den Rechner blockieren und Hardware dauerhaft beschädigen.** Sichere offene Arbeiten und halte einen Rückweg bereit.
+Mit dem Autotest kannst du auf deinem BC-250 ausprobieren, wie weit du die CPU-Spannung senken kannst, welche Recheneinheiten der GPU (WGPs) sich nutzen lassen und bei welchem Takt die GPU den Test besteht. Dafür brauchst du Bazzite und den TT-Governor. Bisher liefen die Tests mit simulierten Registern. Der Praxistest am BC-250 steht noch aus.
 
-Starte im Projektordner `./start.sh`. Gib die Menünummer ein und drücke die Eingabetaste. Nach jeder Aktion erscheint das Menü automatisch wieder. Mit **0** beendest du es.
+**Wenn du die Einstellungen im laufenden Betrieb änderst, kann der Rechner einfrieren und die Hardware dauerhaft Schaden nehmen.** Speichere vorher deine Arbeit und kläre, wie du die bisherigen Einstellungen wiederherstellst.
 
-<details>
-<summary>Erster Start · Projekt herunterladen</summary>
+Öffne im Projektordner mit `./start.sh` das Menü. Gib die Nummer der gewünschten Funktion ein und drücke die Eingabetaste. Danach kehrst du automatisch ins Menü zurück. Mit **0** beendest du das Programm.
+
+### Projekt herunterladen und starten
 
 Öffne im Desktop-Modus ein Terminal. Du brauchst Git, Bash und Python ab 3.11. Eine GitHub-Anmeldung ist nicht erforderlich.
 
@@ -18,8 +19,6 @@ git clone https://github.com/ArbtoS/bc250-cu-autotest.git
 cd bc250-cu-autotest
 ./start.sh
 ```
-
-</details>
 
 ## Danksagung
 
@@ -31,4 +30,4 @@ Danke an mrfrakes und die Mitwirkenden von [bc250_smu_oc](https://github.com/bc2
 
 ## Quellen und Lizenzen
 
-[Nichtgewerbliche Nutzungsbedingungen für eigenen Code und Text](LICENSE). Der externe Manager enthält im geprüften Stand keine ausdrückliche Lizenz und wird separat abgerufen. Die [Lizenz des Prüfprojekts](https://github.com/mikael2df-ux/bc250-cu-bisect/blob/e2b23b5539fa2f2910f13ebaf0a2fbef696bb9a3/LICENSE) gilt in ihrem jeweiligen Umfang. Fremdskripte und Treiber sind hier nicht enthalten.
+[Nichtgewerbliche Nutzungsbedingungen für eigenen Code und Text](LICENSE). Der Autotest lädt den externen Manager separat herunter. Die geprüfte Fassung des Managers enthält keine ausdrückliche Lizenz. Die [Lizenz des Prüfprojekts](https://github.com/mikael2df-ux/bc250-cu-bisect/blob/e2b23b5539fa2f2910f13ebaf0a2fbef696bb9a3/LICENSE) gilt in ihrem jeweiligen Umfang. Fremdskripte und Treiber sind hier nicht enthalten.

@@ -6,10 +6,9 @@
 
 ## Anleitung
 
-Starte im Projektordner `./start.sh`. Gib die Menünummer ein und drücke die Eingabetaste. Nach jeder Aktion erscheint das Menü automatisch wieder. Mit **0** beendest du es.
+[Alle 26 Funktionen](#alle-26-funktionen) · [Direktbefehle und Sprache](#direktbefehle-und-sprache)
 
-<details>
-<summary>Erster Start · Projekt herunterladen</summary>
+### Projekt herunterladen und starten
 
 Öffne im Desktop-Modus ein Terminal. Du brauchst Git, Bash und Python ab 3.11. Eine GitHub-Anmeldung ist nicht erforderlich.
 
@@ -19,168 +18,236 @@ cd bc250-cu-autotest
 ./start.sh
 ```
 
-</details>
+Öffne im Projektordner mit `./start.sh` das Menü. Gib die Nummer der gewünschten Funktion ein und drücke die Eingabetaste. Danach kehrst du automatisch ins Menü zurück. Mit **0** beendest du das Programm.
 
-**Ohne Hardware ausprobieren** · Wähle **21**. Die Anzeige `*** SIMULATION ***` kennzeichnet Beispieldaten.
+Wenn du dir den Ablauf erst einmal ansehen möchtest, wähle **21**. An der Anzeige `*** SIMULATION ***` erkennst du, dass das Programm mit Beispieldaten arbeitet.
 
-**Vor echter Last** · Sichere offene Arbeiten. Lass die unabhängige Lüftersteuerung laufen. Bei **6**, **8** und **24** stoppt der TT-Governor zeitweise und kann dann nicht drosseln. Bei einem Systemstillstand kann auch die Temperaturüberwachung ausfallen. **Bei bestehendem CPU-UV niemals `STOCK` bestätigen.** Bei unbekanntem Profil abbrechen.
+**Bevor du einen Belastungstest startest**, speichere deine Arbeit und lass die unabhängige Lüftersteuerung laufen. Bei **6**, **8** und **24** hält das Programm den TT-Governor zeitweise an. In dieser Zeit kann er den Takt nicht drosseln. Wenn der Rechner einfriert, kann auch die Temperaturüberwachung ausfallen.
 
-<details>
-<summary>Voraussetzungen und fehlende Pakete</summary>
+**Wenn du die CPU-Spannung bereits gesenkt hast, bestätige auf keinen Fall `STOCK`.** Brich ab, wenn du nicht weißt, welches Profil aktiv ist.
 
-Vorausgesetzt sind Python ab 3.11, Bash, systemd, ein einzelner AMDGPU-Renderknoten am PCI-Gerät 1002:13fe auf Bus 01, UMR, libdrm, Mesa mit RadeonSI, EGL und Vulkan, ein aktiver TT-Dienst und eine funktionierende Kühlung. Prüfe die Kühlung vor Ort. Schließe GPU-Anwendungen. Der erste Systemcheck lädt drei per SHA-256 geprüfte Skripte und sichert die TOML unter `/var/lib/bc250-cu-autotest`. Die Register werden dabei gelesen. Das Programm ändert weder Kernel, BIOS, Secure Boot, TPM noch IOMMU.
+### Voraussetzungen und fehlende Pakete
 
-Wenn auf Bazzite Werkzeuge fehlen, prüfe die fehlenden Pakete und die vorgeschlagene Transaktion. Für die Systemschicht kommen folgende Pakete infrage.
+Prüfe direkt am BC-250, ob die Kühlung funktioniert. Schließe alle Programme, die die GPU nutzen. Für den Test brauchst du diese Komponenten.
+
+- Python ab 3.11, Bash und systemd
+- genau einen AMDGPU-Renderknoten für das PCI-Gerät 1002:13fe auf Bus 01
+- UMR, libdrm, Mesa mit RadeonSI, EGL und Vulkan
+- einen laufenden TT-Dienst
+
+Beim ersten Systemcheck lädt das Programm drei Skripte herunter, prüft ihre SHA-256-Prüfsummen und liest die Register aus. Es sichert die TOML-Datei unter `/var/lib/bc250-cu-autotest`. Kernel, BIOS, Secure Boot, TPM und IOMMU bleiben unverändert.
+
+Falls dir unter Bazzite Werkzeuge fehlen, prüfe mit dem ersten Befehl den Systemstand. Der zweite Befehl schlägt die Installation der aufgeführten Pakete vor. Prüfe, welche davon du brauchst und welche Änderungen Bazzite vornehmen will, bevor du zustimmst.
 
 ```bash
 rpm-ostree status
 sudo rpm-ostree install --allow-inactive umr pciutils gcc glslang vulkan-headers vulkan-loader-devel
 ```
 
-Nur bei erfolgreicher Vormerkung neu starten und erneut prüfen. Bei fehlenden Paketen, blockiertem UMR, abweichendem Governor oder falschen Sensordaten anhalten. Die Verfügbarkeit der Pakete im Zielimage ist offen. Keine Schutzfunktion abschalten. Der Test verlangt Secure Boot und eine Identity-Gruppe. Erkannte Startprofile des Originalmanagers oder dieses Projekts sperren Tests. Prüfe andere lokale Startskripte separat.
+Starte erst neu, wenn Bazzite die Installation erfolgreich vorbereitet hat. Wiederhole danach den Systemcheck. Ob alle Pakete für deine Bazzite-Version verfügbar sind, ist noch offen.
 
-Bei einer `sudo`-Abfrage gib dein Benutzerpasswort ein. Dabei erscheinen normalerweise keine Zeichen. Prüfe den TT-Höchsttakt, die Spannungsanzeige und die Liste der zusätzlichen WGPs. Ein erfolgreicher Lesetest bestätigt noch keinen Schreibzugriff.
+**Brich ab**, wenn Pakete fehlen, UMR keinen Zugriff hat, ein anderer Governor läuft oder die Sensorwerte nicht stimmen. Lass alle Schutzfunktionen eingeschaltet. Der Test setzt Secure Boot und eine Identity-Gruppe voraus. Erkennt das Programm ein Startprofil des Originalmanagers oder des Autotests, blockiert es den Test. Prüfe andere Startskripte separat.
 
-Die [Testplanung](../core.py) bevorzugt die höhere CU-Anzahl und bei Gleichstand den höheren Takt. Die [Linux-Anbindung](../linux.py) verwendet ein temporäres TT-Profil. Der [Lasttest](../load.py) schließt aus dem Durchsatz auf den WGP-Beitrag. Er kann die physische WGP-ID nicht auslesen. Auch ein bestandener Test garantiert keine Stabilität in Spielen.
+Wenn `sudo` nach deinem Passwort fragt, bleibt die Eingabe im Terminal unsichtbar. Prüfe anschließend den maximalen TT-Takt, die Spannung und die Liste der zusätzlichen WGPs. Ob das Programm auch in die Register schreiben kann, zeigt sich erst beim Test.
 
-</details>
+Bei der [Testplanung](../core.py) zählt zuerst, wie viele CUs den Test bestehen. Bei gleicher Anzahl entscheidet der höhere Takt. Die [Linux-Anbindung](../linux.py) nutzt dafür vorübergehend ein eigenes TT-Profil. Der [Lasttest](../load.py) misst, wie viel mehr Arbeit die GPU mit einem zusätzlichen WGP schafft. Die physische WGP-Kennung kann er nicht auslesen. Auch nach einem bestandenen Test kann ein Spiel abstürzen.
 
-- **2 – Temperaturen** prüfen. CPU (`Tctl`) und GPU (`edge`) müssen plausible Werte liefern. Bei fehlenden Werten aufhören. Einzeltests stoppen bei 80 °C CPU oder 75 °C GPU.
-- **1 – System** prüfen. Bei Fehlern anhalten. Bei eigenem CPU-UV müssen „CPU-Profil erkannt“ und `Backup SHA256 OK` erscheinen.
-- **3 – Referenz** startet echte Last nach Bestätigung mit `JA` (englisch `YES`). Prüfe mit **14**, ob `PASS` angezeigt wird. Andernfalls zuerst die Ursache klären.
-- **24 – Gesamtlauf** prüft CPU-UV, zusätzliche CU, GPU-Takt und die gemeinsame Last. **8** ist der reine GPU-Lauf. **23** testet CPU-OC nur auf ausdrückliche Auswahl.
-- **14 – Ergebnisse** prüfen. Ein bestandenes Kombiprofil lässt sich mit **25** bis `Strg+C` überwacht nutzen. Es wird nicht automatisch installiert.
+### Dein erster Test
+
+1. Wähle **2** und prüfe die Temperaturen von CPU (`Tctl`) und GPU (`edge`). Starte keinen Test, wenn ein Wert fehlt oder unplausibel ist. Einzeltests stoppen bei 80 °C für die CPU oder 75 °C für die GPU.
+2. Wähle **1** für den Systemcheck. Behebe gemeldete Fehler, bevor du weitermachst. Hast du die CPU-Spannung schon gesenkt, müssen „CPU-Profil erkannt“ und `Backup SHA256 OK` erscheinen.
+3. Wähle **3** für den Referenztest. Sobald du mit `JA` (auf Englisch `YES`) bestätigst, beginnt der Belastungstest. Öffne anschließend **14**. Mach erst weiter, wenn dort `PASS` steht. Kläre bei jedem anderen Ergebnis zuerst die Ursache.
+4. Mit **24** testest du nacheinander eine niedrigere CPU-Spannung, zusätzliche GPU-Recheneinheiten (CUs) und den GPU-Takt. Zum Schluss laufen CPU und GPU unter gemeinsamer Last. Für den reinen GPU-Test wählst du **8**. Wenn du die CPU übertakten möchtest, wähle dafür separat **23**.
+5. Schau dir die Ergebnisse unter **14** an. Hat das gemeinsame Profil den Test bestanden, kannst du es mit **25** unter Überwachung nutzen, bis du `Strg+C` drückst. Das Programm installiert das Profil nicht automatisch.
 
 ## Nach einer Unterbrechung
 
-Drücke `Strg+C` und warte die Rückstellung ab. Bei Stillstand oder ungeprüfter Rückstellung neu starten. Öffne das Menü nach einem Neustart mit `./start.sh`.
+Um den Test abzubrechen, drücke `Strg+C`. Warte, bis das Programm die vorherigen Einstellungen wiederhergestellt hat. Wenn der Rechner einfriert oder du die Wiederherstellung nicht überprüfen kannst, starte ihn neu. Öffne danach mit `./start.sh` wieder das Menü.
 
-**9** und **14** lesen. Bei Absturzsperre erst die Ursache klären, nach Bedarf **19**, **18**, **16** und **11** verwenden. **26** archiviert alte Freigaben und hebt die Sperre nach Bestätigung auf. Danach neu testen. **12** ist für fortsetzbare GPU-Tests ohne Sperre vorgesehen.
+Unter **9** siehst du, wo der Test abgebrochen ist. Unter **14** findest du die Ergebnisse. Wenn das Programm weitere Tests gesperrt hat, kläre zuerst die Ursache.
 
-<details>
-<summary>Wiederherstellung und unterbrochene Prüfschritte</summary>
+Mit **19** entfernst du ein verbliebenes temporäres TT-Profil. Wenn du zur vorherigen TT-Kurve zurückkehren möchtest, entferne zuerst mit **18** die Startautomatik des Autotests, stelle mit **16** die 24 CU wieder her und wähle dann **11**.
 
-1. Starte nach einem Stillstand neu und prüfe **9**. Die Anzeige enthält Phase, zusätzliche WGPs, Maske, Sollwerte und die letzte verfügbare Messung mit UTC-Zeit. Die Lastmessung wird etwa alle fünf Sekunden gespeichert. Unbekannte Werte erscheinen als `?`. Ein offener Versuch beweist keinen Absturz und keinen Defekt.
-2. Prüfe **14** und die Sensoren. Bei unklarer Taktlage nach einem Prozessabbruch zuerst neu starten oder TT mit **19** zurücksetzen.
-3. Nur bei einem fortsetzbaren GPU-Lauf ohne Sperre gilt Folgendes. Starte **12** erst nach Klärung der Ursache. Nach Bestätigung wird eine unterbrochene Spannungsreferenz, Reserveprüfung oder TT-Abschlusslast jeweils vollständig wiederholt. Zuvor abgeschlossene Prüfpunkte bleiben erhalten. Ein unterbrochener Spannungssuchpunkt wird ausgelassen. Ein tatsächlich fehlgeschlagener Pflichtversuch erhält keine Freigabe. Unterbrochene Einzel-WGPs werden als verdächtig ausgeschlossen. Der Test startet niemals automatisch beim Booten.
+Erst wenn die Ursache geklärt ist, bestätige **26**. Das Programm archiviert die bisherigen Freigaben und hebt die Sperre auf. Teste danach erneut. Einen unterbrochenen GPU-Test kannst du mit **12** fortsetzen, sofern er dafür geeignet ist und keine Sperre besteht.
 
-</details>
+### Wiederherstellung und unterbrochene Prüfschritte
+
+1. Wenn der Rechner eingefroren ist, starte ihn neu. Unter **9** findest du die letzte Testphase, zusätzliche WGPs, die Maske, die Sollwerte und die letzte Messung mit Uhrzeit in UTC. Unter Last speichert das Programm etwa alle fünf Sekunden einen Messwert. Ein `?` steht für einen unbekannten Wert. Ein offener Versuch allein belegt weder einen Absturz noch einen Defekt.
+2. Prüfe die Ergebnisse unter **14** und die Temperaturen unter **2**. Wenn du nach einem Prozessabbruch nicht sicher bist, welcher Takt aktiv ist, starte neu oder setze TT mit **19** zurück.
+3. Wenn du die Ursache kennst und für den GPU-Test keine Sperre besteht, wähle **12**, sofern der Test fortsetzbar ist. Nach deiner Bestätigung beginnt die unterbrochene Phase bei der Spannungsreferenz, der Reserveprüfung oder dem TT-Abschlusstest von vorn. Abgeschlossene Prüfungen bleiben gespeichert. Bei der Spannungssuche überspringt das Programm den unterbrochenen Messpunkt. Einzeln getestete WGPs, deren Test abgebrochen ist, schließt es vorsichtshalber aus. Scheitert eine Pflichtprüfung, kannst du das Ergebnis nicht übernehmen. Beim Hochfahren startet kein Test automatisch.
 
 <a name="alle-21-funktionen"></a>
 
 ## Alle 26 Funktionen
 
-<details>
-<summary>Menüpunkte 1 bis 26 anzeigen</summary>
+Die Nummer links wählst du im Menü. Alternativ kannst du den Befehl aus der dritten Spalte im Projektordner ausführen. Er beendet das Programm nach einer Aktion. Lies vorher, welche Voraussetzungen gelten. **Wenn du die CPU-Spannung bereits gesenkt hast, bestätige niemals `STOCK`.**
 
-| Nr. | Menü | Bedienung und Wirkung |
-| --- | --- | --- |
-| 1 | System prüfen | Erkennt die Ausgangswerte und sichert unterstützte Profile ohne Testlast oder Änderung der Takte. |
-| 2 | Temperaturkanäle anzeigen | Zeigt Sensorpfade, Messwerte und Grenzen ohne Last oder Root-Rechte. |
-| 3 | 24-CU-Referenz bei 1500 MHz | 24 aktive CU mindestens 60 Sekunden prüfen. |
-| 4 | Schnelltest | Prüft einzelne WGPs und Kombinationen bei 1500 MHz mit 30 Sekunden Abschlusslast. |
-| 5 | Automatischer Volltest | Prüft WGPs mit TT-Standardwerten und 15 Minuten Dauerlast je Stufe. |
-| 6 | Nur Undervolting mit geprüfter Maske | Verwendet die geprüfte Maske aus 5 oder 8. Minuten eingeben. Entwurf vor der Übernahme mit 14 prüfen. |
-| 7 | Langzeittest | `1` für aktive 24 CU oder `2` für die geprüfte Maske wählen, dann Minuten eingeben. |
-| 8 | GPU-Gesamtlauf mit Undervolting | Prüft Referenz, WGPs, Kombinationen, Spannung und TT-Dauerlast. Minuten eingeben. |
-| 9 | Letzten Abbruch anzeigen | Zeigt letzten Versuch und Messwerte. Vor dem Fortsetzen Ursache prüfen. |
-| 10 | Geprüften TT-Entwurf übernehmen | GPU-Entwurf mit eigenem Überwachungsdienst installieren. Rückweg über 11. |
-| 11 | Vorherige TT-Kurve wiederherstellen | Stellt die gesicherte TT-Kurve wieder her. Zuerst eigene Startautomatik mit 18 entfernen und mit 16 auf 24 CU gehen. |
-| 12 | Test fortsetzen | Verwendet nach Bestätigung den gespeicherten Testplan. Keine neuen Takte oder Zeiten eingeben. |
-| 13 | Ein WGP erneut testen | Kennung aus 1 als `SE.SH.WGP` eingeben, etwa `0.1.4`. Prüft Referenz und dieses WGP. |
-| 14 | Ergebnisse anzeigen | Liest den aktuellen echten Bericht. Bei Abbruch zusätzlich 9 prüfen. |
-| 15 | Bestes Ergebnis live anwenden | Überwachte GPU-Maske für die Sitzung. Mit 16 beenden. |
-| 16 | 24 CU wiederherstellen | Stellt live 24 CU her. Eine Startautomatik bleibt bestehen. |
-| 17 | Bestes Ergebnis für den Start speichern | Richtet die geprüfte Maske für den nächsten Start ein. Nach GPU-Lauf 8 zuerst 10. Rückweg über 18. |
-| 18 | Eigene Startautomatik entfernen | Entfernt nur den eigenen Startdienst. Für die laufende Sitzung zusätzlich 16 wählen. |
-| 19 | Temporäres TT-Profil entfernen | Entfernt ein verbliebenes temporäres TT-Profil. Bei unklarer Registerlage neu starten. |
-| 20 | Originalen WGP-Editor öffnen | Manueller Eingriff außerhalb der Testlogik. Pfeile oder `hjkl` bewegen, Leertaste schaltet um, Enter oder `a` zeigt die Auswahl zur Prüfung. `y` bestätigt, `q` beendet. |
-| 21 | Simulation ohne Hardware | Simuliert den Schnelltest. Das Ergebnis gilt nur für die Simulation. |
-| 22 | CPU-Undervolting testen | CPU-Kurve bei 3500 MHz absenken. Bei zu wenig Reserve schrittweise bis 3200 MHz. |
-| 23 | CPU-Takt mit Undervolting testen | Optionales CPU-OC nur nach geprüftem UV. |
-| 24 | Gesamtlauf mit CPU-UV, CU, GPU-Takt und Mischlast | CPU zuerst optimieren, dann GPU und Mischlast. Kein CPU-OC. |
-| 25 | Geprüftes Profil bis Strg+C verwenden | Letztes passendes Profil vorübergehend nutzen. Mit Strg+C zurückstellen. |
-| 26 | Absturzsperre prüfen und quittieren | Sperrgrund prüfen. Erst nach Klärung quittieren und neu testen. |
+| Nr. | Menü | Direktbefehl | Bedienung und Wirkung |
+| --- | --- | --- | --- |
+| 1 | System prüfen | `./start.sh check` | Beim Systemcheck liest das Programm die aktuellen Einstellungen aus und sichert unterstützte Profile. Es ändert keinen Takt und startet keinen Belastungstest. |
+| 2 | Temperaturkanäle anzeigen | `./start.sh sensors` | Hier siehst du die Sensorpfade, Temperaturen und Grenzwerte. Du brauchst keine Root-Rechte. Die Hardware bleibt ohne Testlast. |
+| 3 | 24-CU-Referenz bei 1500 MHz | `./start.sh reference` | Der Test läuft mindestens 60 Sekunden mit den 24 ab Werk aktiven CUs. |
+| 4 | Schnelltest | `./start.sh quick` | Das Programm testet bei 1500 MHz erst einzelne WGPs und dann mehrere zusammen. Zum Schluss laufen sie 30 Sekunden unter Last. |
+| 5 | Automatischer Volltest | `./start.sh full` | Für jede Taktstufe verwendet der Test die TT-Standardwerte und prüft die WGPs mindestens 15 Minuten unter Dauerlast. |
+| 6 | Nur Undervolting mit geprüfter Maske | `./start.sh undervolt` | Du brauchst eine geprüfte Maske aus **5** oder **8**. Gib im Menü die Dauer in Minuten ein. Sieh dir den Entwurf unter **14** an, bevor du ihn übernimmst. |
+| 7 | Langzeittest | `./start.sh long` | Wähle im Menü `1` für 24 CU oder `2` für die geprüfte Maske. Gib danach die Dauer in Minuten ein. |
+| 8 | GPU-Gesamtlauf mit Undervolting | `./start.sh all` | Der Test beginnt mit der Referenz und prüft einzelne WGPs, Kombinationen und Spannungen. Für den abschließenden TT-Test gibst du im Menü die Dauer in Minuten ein. |
+| 9 | Letzten Abbruch anzeigen | `./start.sh last` | Hier siehst du den letzten Versuch und die Messwerte. Kläre vor dem Fortsetzen, warum der Test abgebrochen ist. |
+| 10 | Geprüften TT-Entwurf übernehmen | `./start.sh accept-curve` | Du installierst die geprüfte GPU-Kurve mit einem eigenen Überwachungsdienst. Mit **11** stellst du die vorherige Kurve wieder her. |
+| 11 | Vorherige TT-Kurve wiederherstellen | `./start.sh undo-curve` | Entferne zuerst mit **18** die Startautomatik und stelle mit **16** die 24 CU wieder her. Dann kannst du die gesicherte TT-Kurve zurückholen. |
+| 12 | Test fortsetzen | `./start.sh resume` | Wenn du bestätigst, setzt das Programm den gespeicherten Testplan fort. Gib keine neuen Takte oder Zeiten an. |
+| 13 | Ein WGP erneut testen | `./start.sh single` | Gib die Kennung aus **1** im Format `SE.SH.WGP` ein, etwa `0.1.4`. Der Test vergleicht dieses WGP mit der Referenz. |
+| 14 | Ergebnisse anzeigen | `./start.sh report` | Hier findest du den aktuellen Hardwarebericht. Wenn ein Test abgebrochen ist, sieh auch unter **9** nach. |
+| 15 | Bestes Ergebnis live anwenden | `./start.sh apply` | Die geprüfte GPU-Maske bleibt für diese Sitzung aktiv und wird überwacht. Mit **16** kehrst du zu 24 CU zurück. |
+| 16 | 24 CU wiederherstellen | `./start.sh stock` | Damit wechselst du sofort zu 24 CU. Eine eingerichtete Startautomatik bleibt aktiv. |
+| 17 | Bestes Ergebnis für den Start speichern | `./start.sh persist` | Nach **8** musst du zuerst mit **10** die Kurve übernehmen. Dann kannst du die Maske für den nächsten Start speichern. Mit **18** entfernst du die Startautomatik. |
+| 18 | Eigene Startautomatik entfernen | `./start.sh remove` | Du entfernst den Startdienst des Autotests. Für die laufende Sitzung wählst du zusätzlich **16**. |
+| 19 | Temporäres TT-Profil entfernen | `./start.sh recover` | Entferne ein temporäres TT-Profil, das nach einem Abbruch übrig geblieben ist. Starte neu, wenn der Zustand der Register unklar ist. |
+| 20 | Originalen WGP-Editor öffnen | `./start.sh editor` | Hier änderst du die Maske von Hand, außerhalb des Autotests. Mit den Pfeiltasten oder `hjkl` bewegst du dich, mit der Leertaste schaltest du ein WGP um. Prüfe die Auswahl mit Enter oder `a`. Mit `y` bestätigst du, mit `q` beendest du den Editor. |
+| 21 | Simulation ohne Hardware | `./start.sh demo` | Probiere den Schnelltest mit Beispieldaten aus. Das Ergebnis sagt nichts über deine Hardware aus. |
+| 22 | CPU-Undervolting testen | `./start.sh cpu-uv` | Die Suche nach einer niedrigeren CPU-Spannung beginnt bei 3500 MHz. Wird die CPU zu warm, sinkt der Takt schrittweise bis auf 3200 MHz. |
+| 23 | CPU-Takt mit Undervolting testen | `./start.sh cpu-oc` | Einen höheren CPU-Takt kannst du erst testen, wenn die CPU mit abgesenkter Spannung den Test bestanden hat. |
+| 24 | Gesamtlauf mit CPU-UV, CU, GPU-Takt und Mischlast | `./start.sh suite` | Zuerst testet das Programm die CPU, dann die GPU und zum Schluss beide zusammen. Der CPU-Takt wird dabei nicht über den Ausgangstakt angehoben. |
+| 25 | Geprüftes Profil bis Strg+C verwenden | `./start.sh cpu-live` | Du nutzt vorübergehend das letzte passende Profil. Mit Strg+C stellst du die vorherigen Werte wieder her. |
+| 26 | Absturzsperre prüfen und quittieren | `./start.sh unlock` | Kläre zuerst, warum der Test gesperrt ist. Bestätige erst danach und starte einen neuen Test. |
 
-Ein WGP umfasst zwei Compute Units (CU). Die Maske legt die aktiven WGPs fest. TT ist der Cyan Skillfish TT-Governor.
+Ein WGP besteht aus zwei Recheneinheiten (Compute Units, kurz CU). Die Maske legt fest, welche WGPs aktiv sind. TT steht hier für den Cyan Skillfish TT-Governor.
 
-</details>
+### CPU-Spannung, Temperatur und gemeinsamer Belastungstest
 
-<details>
-<summary>CPU-UV, thermische Reserve und gemeinsamer Test</summary>
+Für **22 bis 25** brauchst du `/usr/bin/stress-ng` mit der Option `--verify`. Falls das Programm fehlt, prüfe unter Bazzite mit `rpm-ostree install stress-ng`, welche Änderungen anstehen, bevor du zustimmst. Wiederhole nach dem Neustart den Systemcheck mit **1**.
 
-**Voraussetzungen.** Für 22 bis 25 wird `/usr/bin/stress-ng` mit `--verify` benötigt. Prüfe auf Bazzite die von `rpm-ostree install stress-ng` vorgeschlagene Änderung, bevor du sie übernimmst. Nach dem Neustart mit **1** prüfen. Der erste CPU-Zugriff lädt zehn SHA-256-geprüfte Python-Module von [bc250-collective](https://github.com/bc250-collective/bc250_smu_oc/tree/17294cb495cf80bbd27254c711af4742c979d951). Blockierte PCI-Zugriffe, fremde SMU-Regler oder fehlende Sensoren zuerst klären. Keine Schutzfunktionen abschalten.
+Beim ersten Zugriff auf die CPU lädt der Autotest zehn Python-Module von [bc250-collective](https://github.com/bc250-collective/bc250_smu_oc/tree/17294cb495cf80bbd27254c711af4742c979d951) und prüft ihre SHA-256-Prüfsummen. Wenn PCI-Zugriffe blockiert sind, ein anderes Programm die SMU steuert oder Sensoren fehlen, kläre die Ursache vor dem Test. Lass die Schutzfunktionen eingeschaltet.
 
-1. **Ausgangszustand** · Kompatible zusätzliche CU werden vorübergehend zurückgesetzt. Die erste Last läuft mit 24 CU und 1500 MHz GPU-Obergrenze. Der Manager verwendet [TT-Standardstützpunkte](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/default-config.toml) im Bereich 1000 bis 2000 MHz. Bei 1500 MHz gelten 800 mV gemäß nächsthöherem Stützpunkt. Eigene Takt- und Spannungspunkte sind keine Testbasis. Die bestehende TOML wird gesichert. BIOS, CPU-Kernzahl und Lüftersteuerung bleiben unverändert.
-2. **CPU-Profil und Sicherung** · Menü **1** erkennt ein unterstütztes 3500-MHz-Profil über einen erfolgreichen systemd-Start von `bc250-apply` oder `bc250_apply.py` im aktuellen Boot. Der Manager zeigt Dienst, Datei und Scale an. Für den Test genügt danach `JA`. Ohne Profilnachweis ist `STOCK` ausschließlich für eine tatsächlich unveränderte CPU vorgesehen. Bei einem eigenen Skript, mehreren möglichen Profilen oder manuellen Änderungen abbrechen. Die momentane Spannung verrät den Kurvenwert nicht.
+#### Mit welchen Einstellungen startet der Test?
 
-   Vor der ersten Änderung prüft das Programm die Dateien unter `/var/lib/bc250-cu-autotest/Sicherungen/`. Gesichert werden TT-Datei, erkannte CPU-Konfiguration, Linux-Taktgrenzen, Governor-Namen und GPU-Register. Unveränderte Sicherungen werden wiederverwendet. Nach Testende oder `Strg+C` stellt der Manager die selbst geänderten Werte zurück und vergleicht Dateien, CPUFreq-Einstellungen und Register. Die SMU erlaubt kein direktes Zurücklesen des Scale-Werts. Nach einem harten Stillstand zuerst neu starten und **9** prüfen. Es werden keine gesicherten Tuningwerte blind beim Start eingespielt.
-3. **CPU-UV** · Start bei 3500 MHz und Scale 0. Bis zum [1000-mV-Beispiel des Entwicklers](https://github.com/bc250-collective/bc250_smu_oc#undervolting) sinkt Scale in Zweierschritten, danach in Einzelschritten bis höchstens −50. [950 mV](https://github.com/bc250-collective/bc250_smu_oc/blob/17294cb495cf80bbd27254c711af4742c979d951/bc250_limits.py) ist die unterste Zielvorgabe des Werkzeugs. Ob sie stabil ist, hängt vom Chip ab. Sie endet, sobald die höchste gemeldete VID einer 30-Sekunden-Stufe nach den ersten zwei Sekunden bei höchstens 950 mV liegt. Liegt schon die Referenz dort oder sinkt der bisherige Bestwert drei Stufen lang nicht, stoppt der Test ohne Freigabe.
-   - **minimum** zeigt die letzte bestandene Suchstufe. **daily** zeigt das Ergebnis nach mindestens 15 Minuten mit zwei Scale-Einheiten Reserve. Es darf über dem Suchziel liegen. Bei reinem UV muss es unter der Referenz bleiben.
-   - **Bei einem UV-Rechenfehler** geht der Manager von der letzten bestandenen Stufe zwei Scale-Einheiten Richtung Standard. Scheitert erst die Reserve- oder UV-Langprüfung, geht er von dieser Stufe zwei Einheiten zurück. Er prüft die höhere Last-VID und startet den 15-Minuten-Test neu. Bei erneutem Fehler, fehlender Reserve oder einem Sensor- oder Kernelproblem bricht er ab. Bei einem Systemstillstand kann das Skript keine Spannung mehr ändern. Ohne erreichtes Suchziel entfällt OC. Der Manager prüft die gemeldete VID und den Takt der aktiven Kerne. Ab 1250 mV gemessener VID bricht er ab. Das ist keine elektrische Spannungsbegrenzung.
-4. **Temperatur** · Beide Sensoren bleiben aktiv. Bei 78 °C CPU oder frühem kritischem Anstieg während reiner CPU-Last endet die Last vorzeitig. Nach Abkühlung werden 3400, 3300 und 3200 MHz nur bei passender [CPUFreq-Unterstützung](https://docs.kernel.org/admin-guide/pm/cpufreq.html) versucht. Pro Stufe beginnt die Suche wieder bei Scale 0. Die bisherigen Linux-Obergrenzen werden zurückgeschrieben. Unter 3200 MHz gibt es kein Testziel. Der Leerlauftakt darf niedriger sein. Fehlende Stufen, unpassende Messwerte und echte Grenzverletzungen führen zum Stopp.
-5. **Menü 24** · Das geprüfte CPU-UV bleibt aktiv. Bei 1500 MHz prüft das Programm erst 24 CU, dann einzelne WGPs und die wachsende Gruppe. Höhere GPU-Stufen verwenden nur bestandene Einheiten. Bei einem Fehler der höheren Referenz geht es auf die bestandene Stufe zurück. Ab drei aufeinanderfolgenden Rechenfehlern endet der Lauf. Der Manager prüft nach Möglichkeit 50 MHz unter dem höchsten Takt der besten Maske erneut, danach GPU-UV und schließlich mindestens 15 Minuten CPU- und GPU-Last zusammen. Bei einer fehlgeschlagenen Mischlast gibt es keine Kombifreigabe.
-6. **Temperaturreserve** · Einzeltests stoppen bei 80 °C CPU oder 75 °C GPU, Mischlast und Überwachung bei 85 bzw. 80 °C. Vor Stufenwechseln mit Abkühlpause müssen beide Kanäle fünf Sekunden unter 75 bzw. 70 °C bleiben. Nach 180 Sekunden endet das Warten mit Abbruch. Die Abstände gelten relativ zu den eingestellten Grenzen. Bei schnellem Anstieg kann die Last früher enden.
-7. **Nur Menü 23** · Optionaler CPU-OC-Versuch in 25-MHz-Schritten bis 3600 MHz nach bestätigter Spannungsabsenkung. Die niedrigste bestandene Kurvenstufe erhält Reserve. Bei unzureichender Reserve entfällt OC. Die Alltagseinstellung bleibt eine Stufe unter dem besten OC-Ergebnis, mindestens beim Ausgangstakt der erfolgreichen Reihe.
+Der Autotest schaltet unterstützte zusätzliche CUs vorübergehend ab. Die erste Last läuft mit 24 CU und höchstens 1500 MHz GPU-Takt. Als Grundlage dienen die [TT-Standardstützpunkte](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/default-config.toml) von 1000 bis 2000 MHz. Bei 1500 MHz übernimmt das Programm die 800 mV des nächsthöheren Stützpunkts. Es sichert deine TOML-Datei, verwendet für die Referenz aber keine eigenen Takt- oder Spannungswerte. BIOS, CPU-Kernzahl und Lüftersteuerung bleiben unverändert.
+
+#### Prüfe dein CPU-Profil vor dem Start
+
+Unter **1** siehst du, ob das Programm dein 3500-MHz-Profil erkennt. Dazu muss systemd beim aktuellen Systemstart `bc250-apply` oder `bc250_apply.py` erfolgreich ausgeführt haben. Prüfe den angezeigten Dienst, die Datei und den Wert für Scale. Wenn alles stimmt, genügt zum Start `JA`.
+
+**Bestätige `STOCK` nur, wenn die CPU tatsächlich unverändert ist und kein Profil erkannt wurde.** Brich bei eigenen Skripten, mehreren möglichen Profilen oder manuellen Änderungen ab. Aus der momentanen Spannung kannst du den eingestellten Kurvenwert nicht ableiten.
+
+Vor der ersten Änderung prüft das Programm die Sicherungen unter `/var/lib/bc250-cu-autotest/Sicherungen/`. Dort speichert es die TT-Datei, die erkannte CPU-Konfiguration, die Linux-Taktgrenzen, die Namen der Governor und die GPU-Register. Unveränderte Sicherungen verwendet es erneut.
+
+Am Ende des Tests oder bei `Strg+C` stellt das Programm die Werte zurück, die es geändert hat. Es vergleicht Dateien, CPUFreq-Einstellungen und Register. Den Scale-Wert kann es aus der SMU nicht direkt zurücklesen. Wenn der Rechner einfriert, starte ihn neu und prüfe **9**. Beim Hochfahren spielt das Programm keine gesicherten Tuningwerte ungeprüft ein.
+
+#### So sucht das Programm die passende CPU-Spannung
+
+Die Suche beginnt bei 3500 MHz und Scale 0. Bis zum [1000-mV-Beispiel des Entwicklers](https://github.com/bc250-collective/bc250_smu_oc#undervolting) sinkt Scale pro Schritt um zwei, danach um eins bis höchstens −50. Der niedrigste Zielwert ist [950 mV](https://github.com/bc250-collective/bc250_smu_oc/blob/17294cb495cf80bbd27254c711af4742c979d951/bc250_limits.py). Ob deine CPU damit stabil läuft, hängt vom einzelnen Chip ab.
+
+Jede Stufe dauert 30 Sekunden. Die ersten zwei Sekunden zählen nicht. Sobald der höchste gemeldete Spannungswert (VID) der restlichen Zeit bei höchstens 950 mV liegt, endet die Suche. Liegt schon die Referenz so niedrig oder verbessert sich der bisherige Bestwert drei Stufen lang nicht, gibt das Programm kein Profil frei.
+
+- **minimum** ist die letzte Stufe, die den kurzen Test bestanden hat.
+- **daily** ist der Wert für den Alltag. Er enthält zwei Scale-Einheiten Reserve und muss mindestens 15 Minuten durchhalten. Er darf über dem Suchziel liegen. Beim reinen Undervolting muss er unter dem Referenzwert bleiben.
+
+Bei einem Rechenfehler geht das Programm von der letzten bestandenen Stufe zwei Scale-Einheiten zurück in Richtung Standardwert. Scheitert erst die Prüfung mit Reserve oder der Langtest, geht es von dieser Einstellung aus zwei Einheiten zurück. Es prüft, ob die VID unter Last steigt, und startet den 15-Minuten-Test erneut. Ein weiterer Fehler, zu wenig Reserve oder ein Problem mit den Sensoren oder dem Kernel beendet den Lauf. Ohne erreichtes Suchziel entfällt der Übertaktungstest.
+
+**Die Software kann die Spannung nicht elektrisch begrenzen.** Sie überwacht die VID und den Takt der aktiven Kerne. Sobald die gemeldete VID 1250 mV erreicht oder überschreitet, stoppt der Test. Friert der Rechner ein, kann sie die Spannung nicht mehr ändern.
+
+#### Wenn die CPU zu warm wird
+
+Das Programm überwacht beide Sensoren. Bei reiner CPU-Last stoppt es bereits bei 78 °C CPU-Temperatur oder früher, wenn die Temperatur zu schnell steigt. Nach dem Abkühlen versucht es nacheinander 3400, 3300 und 3200 MHz, sofern [CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html) diese Stufen unterstützt. Die Suche beginnt jedes Mal bei Scale 0. Anschließend stellt das Programm die bisherigen Linux-Taktgrenzen wieder her.
+
+Unter 3200 MHz testet es nicht. Im Leerlauf darf der Takt niedriger liegen. Fehlt eine benötigte Taktstufe, passen die Messwerte nicht oder wird eine Grenze überschritten, endet der Test.
+
+#### Was bei Menüpunkt 24 passiert
+
+Die geprüfte CPU-Spannung bleibt eingestellt. Bei 1500 MHz testet das Programm zuerst 24 CU. Danach prüft es jedes weitere WGP einzeln und zusammen mit den bisher erfolgreichen WGPs. Nur diese kommen bei höheren Takten infrage. Scheitert die Referenz beim höheren Takt, kehrt das Programm zur letzten bestandenen Stufe zurück. Drei Rechenfehler in Folge beenden den Lauf.
+
+Wenn möglich, prüft das Programm die beste Maske noch einmal 50 MHz unter ihrem höchsten bestandenen Takt. Danach senkt es die GPU-Spannung und belastet zum Schluss CPU und GPU mindestens 15 Minuten zusammen. Scheitert dieser Test, kannst du das gemeinsame Profil nicht übernehmen.
+
+#### Bei welchen Temperaturen stoppt der Test?
+
+Die folgenden Werte gelten für die Standardeinstellungen. Wenn du die Grenzen änderst, verschieben sich die Schwellen um denselben Betrag. Steigt die Temperatur schnell, kann der Test früher enden.
+
+- Bei Einzeltests reicht es, wenn die CPU 80 °C oder die GPU 75 °C erreicht.
+- Bei gemeinsamer Last und im überwachten Betrieb liegen die Grenzen bei 85 °C für die CPU und 80 °C für die GPU.
+- Nach einer Abkühlpause geht es erst weiter, wenn die CPU fünf Sekunden unter 75 °C und die GPU gleichzeitig unter 70 °C bleibt. Nach 180 Sekunden Wartezeit bricht das Programm ab.
+
+#### CPU übertakten mit Menüpunkt 23
+
+Nur **23** testet einen höheren CPU-Takt. Dafür muss die niedrigere Spannung den Test bestanden haben. Das Programm rechnet bei der niedrigsten bestandenen Kurvenstufe eine Reserve ein. Reicht sie nicht, fällt der Versuch aus. Andernfalls steigt der Takt in Schritten von 25 MHz bis höchstens 3600 MHz. Für den Alltag empfiehlt das Programm eine Stufe unter dem besten Ergebnis, mindestens aber den Ausgangstakt der erfolgreichen Testreihe.
 
 <details>
 <summary>Beta 0.52 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
 
-**Menü 24 genügt.** Plane mehrere Stunden ein. Die Restzeit ist eine Schätzung für die noch geplanten Lastphasen. Abkühlpausen, zusätzliche Masken, Vulkan-Prüfungen und Wiederholungen können den Lauf verlängern.
+Wähle **24** und plane mehrere Stunden ein. Die Restzeit im Menü umfasst nur die bisher geplanten Lastphasen. Abkühlpausen, weitere WGP-Kombinationen, Vulkan-Tests und Wiederholungen können den Lauf verlängern.
 
-1. Vor dem CPU-Langtest wechseln dreimal zwei Sekunden Pause mit sechs Sekunden verifizierter Last. Bei wenig CPU-Reserve sinkt die GPU-Stoppgrenze im separaten GPU-Test um bis zu 3 °C. Beide Sensoren bleiben aktiv. Der Manager verändert die Lüftersteuerung nicht.
-2. **CU-Erweiterung** beginnt bei 24 CU. Ein zusätzliches WGP entspricht zwei CU. Nur bestandene Einheiten kommen in die Gruppe. Der Manager vergleicht auch kleinere bestandene Masken. Für die Auswahl braucht jede Maske einen eigenen Langtest. Gegenproben prüfen den Beitrag der einzelnen WGPs.
-3. Der synthetische OpenGL-Test zeichnet 1920 × 1080 Pixel ohne Fenster und vergleicht Stichproben mit der CPU. Lange Stufen verwenden bis zu drei Messfenster. Verglichen wird mit 24 CU bei 1500 MHz unter der gleichen CPU-Einstellung. Die FPS gelten für diesen Shader. Spieleleistung und Stromverbrauch können abweichen. Bei bis zu 2 % Unterschied, bei Streuung oder wenig thermischer Reserve bis zu 5 %, hat mehr Abstand zur Temperaturgrenze Vorrang. Bei Gleichstand gewinnt der niedrigere Takt, danach die kleinere Maske.
-4. Bei höchstens 8 K Abstand zur Abschaltgrenze unter Mischlast oder bis zu 5 % Rückstand der nächsten niedrigeren geprüften Stufe folgt bei gleicher CU-Maske eine Gegenprobe. Sie benötigt einen eigenen bestandenen Dauerlauf und einen geprüften Kurvenpunkt. TT-Lastwechsel und Mischlast dauern jeweils mindestens 15 Minuten. Jeder Fehler sperrt die Kombifreigabe.
-5. Die Kurzansicht zeigt Eingangswerte, Empfehlung, synthetische Mehrleistung, Temperaturdifferenz der GPU-Tests und Reserven. Die TT-Angabe am Eingang ist die konfigurierte Obergrenze. **JA** startet das geprüfte Profil bis Strg+C. Enter führt zum Menü. **14** zeigt Details, **25** startet das Profil später nach erneuter Prüfung.
+1. Vor dem CPU-Langtest wechselt das Programm dreimal zwischen zwei Sekunden Pause und sechs Sekunden Last mit Rechenprüfung. Bleibt der CPU wenig Abstand zur Temperaturgrenze, senkt es die GPU-Abschaltgrenze im separaten GPU-Test um bis zu 3 °C. Es überwacht weiterhin beide Sensoren und lässt die Lüftersteuerung unverändert.
+2. Der Test beginnt mit 24 CU. Jedes weitere WGP bringt zwei CU mit. Das Programm fügt nur WGPs hinzu, die einzeln bestanden haben. Auch kleinere Kombinationen bleiben im Vergleich. Jede Maske muss ihren eigenen Langtest bestehen. Durch Gegenproben prüft das Programm, welchen Beitrag jedes WGP leistet.
+3. Der OpenGL-Test zeichnet ein Bild mit 1920 × 1080 Pixeln im Hintergrund. Die CPU prüft Stichproben. Bei längeren Tests misst das Programm in bis zu drei Zeitfenstern. Als Vergleich dienen 24 CU bei 1500 MHz mit denselben CPU-Einstellungen. Die Bildrate gilt nur für diesen Shader. In Spielen können Bildrate und Stromverbrauch anders ausfallen.
 
-**Verlauf und Neustart.** Lokale Dateien `history-*.json` speichern fehlgeschlagene Stufen je BIOS, PCI-Kennung und Werksmaske. Bei einer offenen Teststufe übernimmt **26** nach deiner Prüfung den unterbrochenen Punkt als Verdachtsfall. Die Automatik meidet auch riskantere Varianten. Ein Eintrag belegt keinen Hardwaredefekt. Nach hartem Stillstand gibt es keinen automatischen Wiederanlauf. Bei vergleichbarem Profil, System und Programmstand zeigt ein Folgelauf Änderungen an. Ab 5 °C Anstieg auch Raumtemperatur und Kühlung prüfen.
+   Liegen zwei Ergebnisse höchstens 2 % auseinander, gewinnt die Einstellung mit mehr Abstand zur Temperaturgrenze. Bei schwankenden Messwerten oder wenig Temperaturreserve gilt das bis 5 %. Bei Gleichstand entscheidet zuerst der niedrigere Takt, dann die kleinere Maske.
+4. Das Programm prüft mit derselben Maske auch die nächstniedrigere Stufe, wenn unter gemeinsamer Last höchstens 8 K bis zur Abschaltgrenze bleiben oder diese Stufe höchstens 5 % langsamer war. Sie braucht einen eigenen bestandenen Langtest und einen geprüften Kurvenpunkt. Der TT-Test mit Lastwechseln und der gemeinsame Lasttest dauern jeweils mindestens 15 Minuten. Jeder Fehler verhindert die Freigabe des gemeinsamen Profils.
+5. Die Übersicht zeigt dir die Ausgangswerte, die Empfehlung, den Leistungsunterschied im synthetischen Test, die Temperaturdifferenz der GPU-Tests und die verbleibenden Reserven. Der erste TT-Wert ist die eingestellte Taktobergrenze. Mit **JA** nutzt du das geprüfte Profil bis Strg+C. Mit Enter kehrst du ins Menü zurück. Unter **14** findest du die Details. Mit **25** kannst du das Profil später erneut prüfen und starten.
 
-Die Startprüfung überwacht bei bereits bestätigten GPU-Startprofilen aus dieser Version die ersten 60 Sekunden des Dienstes, darunter Sensoren, Kernel und gegebenenfalls die CU-Maske. **14** zeigt den letzten Startstatus. Nach einem Neustart prüft **25** das Kombiprofil zusätzlich mit einer Minute GPU-Last. Die Bootkennung unterscheidet keine Warm- und Kaltstarts. Die CPU wird beim Systemstart nie automatisch umgestellt. Ältere installierte Dienste bleiben unverändert.
+**Nach einem Abbruch** findest du fehlgeschlagene Stufen in den lokalen Dateien `history-*.json`. Das Programm unterscheidet sie nach BIOS, PCI-Kennung und Werksmaske. Wenn du unter **26** eine offene Teststufe geprüft und bestätigt hast, behandelt es diese Stufe als Verdachtsfall. Es meidet auch riskantere Varianten. Der Eintrag allein beweist keinen Hardwaredefekt. Nach einem Stillstand startet der Test nicht von selbst.
+
+Wenn Profil, System und Programmversion vergleichbar sind, zeigt der nächste Lauf die Unterschiede an. Liegt die Temperatur mindestens 5 °C höher, prüfe auch die Raumtemperatur und die Kühlung.
+
+Bei einem bestätigten GPU-Startprofil dieser Version überwacht das Programm in den ersten 60 Sekunden des Dienstes die Sensoren, den Kernel und gegebenenfalls die CU-Maske. Den letzten Startstatus siehst du unter **14**. Nach einem Neustart prüft **25** das gemeinsame Profil zusätzlich eine Minute unter GPU-Last. Die Startkennung unterscheidet nicht zwischen Warm- und Kaltstart. Beim Hochfahren ändert das Programm keine CPU-Einstellungen. Ältere Dienste bleiben unverändert.
 
 </details>
 
-**Auswertung.** Unter `/var/lib/bc250-cu-autotest` enthält `cpu-last.json` den Ablauf und `processor.json` die CPU-Freigabe. **25** prüft die Zuordnung erneut und aktiviert bei einem bestandenen Gesamtlauf auch den zugehörigen GPU-Entwurf. Mit `Strg+C` zurückstellen. Kein CPU-Autostart. Für die unabhängige GPU-Übernahme **8** verwenden. Bei einem abgestürzten Gesamtlauf erst die Ursache prüfen und nach Freigabe neu beginnen.
+Unter `/var/lib/bc250-cu-autotest` findest du den Testverlauf in `cpu-last.json` und die CPU-Freigabe in `processor.json`. Mit **25** prüfst du erneut, ob das Profil zum System passt. Nach einem bestandenen Gesamtlauf wird auch der zugehörige GPU-Entwurf aktiv. Mit `Strg+C` stellst du die bisherigen Werte wieder her. Die CPU-Einstellungen werden beim Hochfahren nicht automatisch übernommen.
 
-</details>
+Wenn du die GPU unabhängig von der CPU einstellen möchtest, verwende **8**. Ist der Gesamtlauf abgestürzt, kläre die Ursache, bevor du die Sperre aufhebst und von vorn beginnst.
 
 <details>
 <summary>Testdauer, Takte und geprüfte Masken</summary>
 
-Alle Tests beginnen bei 24 CU, 1500 MHz GPU und 3500 MHz CPU. Ein bekanntes CPU-UV wird vorübergehend zurückgesetzt. Erst nach bestandener Referenz folgt die Suche.
+Als Ausgangspunkt dienen 24 CU, 1500 MHz GPU-Takt und 3500 MHz CPU-Takt. Das Programm setzt eine erkannte Absenkung der CPU-Spannung vorübergehend zurück. Erst wenn die Referenz bestanden ist, beginnt die Suche.
 
-**7** erlaubt 1 bis 1440 Minuten, **8** und **6** erlauben für die TT-Abschlusslast 15 bis 1440 Minuten. Standard sind 15 Minuten. Laufende Prüfblöcke werden beendet, die Gesamtdauer kann länger sein. Ein Gesamtlauf enthält die Einzelprüfungen und führt den Schnelltest nicht zusätzlich aus. Es erfolgt keine automatische Übernahme.
+Für **7** kannst du 1 bis 1440 Minuten einstellen, für den abschließenden TT-Test in **8** und **6** sind es 15 bis 1440 Minuten. Voreingestellt sind 15 Minuten. Der laufende Prüfblock wird noch beendet, deshalb kann der Test länger dauern. Der Gesamtlauf enthält die Einzelprüfungen und spart sich den zusätzlichen Schnelltest. Du entscheidest selbst, ob du das Ergebnis übernimmst.
 
-`state.verified.json` bewahrt das Ergebnis des letzten abgeschlossenen Voll- oder Gesamttests separat. **7** (Auswahl 2) und **6** benötigen einen passenden Prüfstand derselben Programmversion. Nach einer übernommenen Spannungsänderung ist vor einer weiteren Absenkung ein neuer Volltest erforderlich. Menü 24 hat eine getrennte Freigabe. Die GPU-Auswertung bezieht sich auf den aktiven Lauf.
+In `state.verified.json` bleibt das Ergebnis des letzten abgeschlossenen Volltests oder GPU-Gesamtlaufs erhalten. Für **7** mit Auswahl 2 und für **6** muss es zu deinem System und zur aktuellen Programmversion passen. Wenn du eine neue Kurve übernommen hast, starte vor einer weiteren Spannungsabsenkung einen neuen Volltest. **24** speichert seine Freigabe separat. Der GPU-Bericht zeigt jeweils den aktuellen Lauf.
 
-Der Schnelltest nutzt 1500 MHz und 30 Sekunden Abschlusslast. Der Volltest prüft je Takt mindestens 15 Minuten Abschlusslast. Die Restzeit schätzt die noch geplante Last ohne Vulkan, Kompilierung und zusätzliche Kombinationen. Die erste Stufe muss 1500 MHz betragen. Die Obergrenzen lassen sich absenken. Die temporäre TT-Kurve enthält die Standardpunkte bis zum Zieltakt. Der Test verwendet die Spannung des nächsthöheren Punktes gemäß TT und lässt die Temperaturregelung bestehen. Ein systemd-Drop-in unter `/run` bindet das Profil ausschließlich für TT ein. Der Dienst startet bei jedem Wechsel neu. Der Test bricht bei unplausibler Taktmessung, Sensorausfall, Temperaturgrenze oder Konflikten mit bekannten Reglern ab.
+Der Schnelltest läuft bei 1500 MHz und endet mit 30 Sekunden Dauerlast. Beim Volltest dauert die Abschlusslast pro Taktstufe mindestens 15 Minuten. Die Restzeit berücksichtigt weder Vulkan-Tests noch die Zeit zum Kompilieren oder für zusätzliche Kombinationen.
+
+Die erste Stufe muss bei 1500 MHz liegen. Du kannst die Temperaturgrenzen senken. Für die temporäre TT-Kurve übernimmt das Programm die Standardpunkte bis zum Zieltakt. Liegt der Takt zwischen zwei Punkten, gilt wie bei TT die Spannung des nächsthöheren Punkts. Die Temperaturregelung bleibt aktiv.
+
+Eine Ergänzung zur systemd-Konfiguration unter `/run` bindet das Profil nur für TT ein. Bei jedem Wechsel startet der Dienst neu. Der Test stoppt bei unplausiblen Takten, fehlenden Sensorwerten, Erreichen der Temperaturgrenze oder Konflikten mit bekannten Reglern.
 
 </details>
 
 <details>
 <summary>Sensoren, Gesamtlauf und Undervolting</summary>
 
-**2** zeigt die erkannten Messpfade, Werte und Grenzen ohne sudo, UMR oder Last. Die [BC-250-Sensorübersicht](https://elektricm.github.io/amd-bc250-docs/system/sensors/) und die [k10temp-Dokumentation](https://docs.kernel.org/next/hwmon/k10temp.html) erklären die Zuordnung.
+Unter **2** siehst du die Sensorpfade, Messwerte und Grenzen. Dafür brauchst du weder sudo noch UMR. Es läuft kein Belastungstest. Die [BC-250-Sensorübersicht](https://elektricm.github.io/amd-bc250-docs/system/sensors/) und die [k10temp-Dokumentation](https://docs.kernel.org/next/hwmon/k10temp.html) erklären, welcher Wert zu welchem Sensor gehört.
+
+Die Tabelle zeigt die voreingestellten Obergrenzen. Die einzelnen Tests stoppen schon früher.
 
 | Treiber und Label | Bedeutung | Abbruch ab |
 | --- | --- | --- |
 | k10temp / Tctl | CPU-Regelwert, kann von Tdie abweichen | 90 °C |
 | amdgpu / edge | GPU Edge am PCI-Gerät 1002:13fe | 85 °C |
 
-Eine unabhängige Überwachung liest beide Kanäle im Abstand von etwa 250 ms, auch bei Taktwechseln, Pausen und Rückstellung. Ein Fehler, eine vertauschte Zuordnung, eine Grenzverletzung oder mehr als zwei Sekunden ohne Messung stoppt den Test. Während der Last erscheinen Temperatur, Takt und Spannung im Terminal. Die Spitzenwerte stehen im Bericht. Die [Achtkern-Telemetrie](https://github.com/higorprado/bc250-8core-telemetry-report) kann bei einzelnen Kernwerten irreführend sein. Der Test verwendet weder diese Werte noch einen Maximalwert aller Sensoren. Zusätzliche Kanäle wie VRAM und Hotspot haben hier keine eigene Abschaltung. Ein blockierter Kernel oder ein beendeter Prozess kann Softwareüberwachung verhindern. Halte die unabhängige Lüfterregelung aktiv.
+Eine unabhängige Überwachung liest beide Sensoren etwa alle 250 ms aus, auch bei Taktwechseln, in Pausen und beim Zurückstellen. Der Test stoppt, wenn eine Messung fehlschlägt, sich die Zuordnung ändert, eine Grenze erreicht ist oder länger als zwei Sekunden kein Messwert eintrifft. Unter Last siehst du Temperatur, Takt und Spannung im Terminal. Die höchsten Werte findest du im Bericht.
 
-1. Prüfe **2** und **1**. Der Kombitest erfordert den aktivierten TT-Dienst, eine passende safe-points-TOML und auslesbare VDDGFX-Werte. Die Schreibfunktion lässt sich erst im Test beurteilen.
-2. Starte **8**. Die Modi **8** und **6** stoppen den TT-Dienst vorübergehend. Der Test verwendet für die WGP-Suche die Standardspannung je Frequenz gemäß [TT-Quellcode](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/src/main.rs) und die GPU-Schnittstelle pp_od_clk_voltage. TT kann in dieser Phase nicht selbst drosseln. Keine anderen Taktprogramme starten.
-3. Mit der besten bestandenen Maske prüft das Werkzeug auch vorhandene Zwischenpunkte zwischen Start- und Zieltakt. Es senkt die Spannung in Schritten von 5 mV um höchstens 40 mV. Nach einem Rechenfehler endet die Suche an diesem Punkt. Es prüft den letzten bestandenen Wert mit 10 mV Reserve erneut, höchstens bis zur ursprünglichen Spannung. Diese Parameter sind experimentell. Sinkt der gemessene Spannungsmedian nicht weiter, endet die Suche an diesem Takt. Eine hinzugefügte Reserve muss auch messbar sein. Fehlende oder fehlerhafte VDDGFX-Werte und einzelne Messungen mehr als 8 mV über dem Sollwert stoppen den Lauf. Beim Umschalten zwischen Testpunkten gilt vorübergehend der höhere Maximalwert. Unter Ziellast gilt die Toleranz von 8 mV in beide Richtungen. Der mittlere Takt (Median) darf höchstens 3 % unter dem Ziel liegen. Die Überwachung fragt etwa alle 250 ms ab und kann kürzere Spitzen übersehen.
-4. Zum Schluss prüft TT den temporären Entwurf mindestens 15 Minuten unter Lastwechseln. Die Obergrenze des Entwurfs ist der Takt der besten WGP-Maske. Unter dem Starttakt gelten die TT-Standardpunkte. Die Testdatei liegt unter `/var/lib/bc250-cu-autotest/state.draft.toml`. Nach normalem Abschluss sind Ausgangsmaske und TT wiederhergestellt. Die Original-TOML bleibt während des Tests unangetastet.
-5. Prüfe **14**. Für den eigenständigen GPU-Lauf gilt Folgendes. Nur **10** mit Bestätigung ersetzt die TOML und startet TT neu. Die Tabelle der Stützpunkte wird neu geschrieben, Kommentare darin können entfallen. Die WGP-Maske wird separat bestätigt. Nach einem Kombitest setzen **15** und **17** die geprüfte Kurve voraus. Für den Rückweg gegebenenfalls zuerst **18**, dann **16** und **11** verwenden. Der Rückweg prüft die Sicherung und verweigert das Überschreiben nachträglicher manueller Änderungen.
+Bei der [Achtkern-Telemetrie](https://github.com/higorprado/bc250-8core-telemetry-report) können einzelne Kernwerte irreführend sein. Für die Abschaltung zählen die beiden oben genannten Kanäle. Das Programm bildet kein Maximum über alle Sensoren. Für VRAM und Hotspot gibt es hier keine eigene Abschaltung.
+
+**Lass die unabhängige Lüftersteuerung laufen.** Wenn der Kernel blockiert oder der Überwachungsprozess endet, kann der Softwareschutz ausfallen.
+
+1. Prüfe mit **2** die Sensoren und mit **1** das System. Für den GPU-Gesamtlauf muss TT aktiv sein. Du brauchst eine passende TOML-Datei mit den TT-Stützpunkten (safe-points) und lesbare VDDGFX-Werte für die GPU-Spannung. Ob der Schreibzugriff funktioniert, zeigt sich erst im Test.
+2. **Schließe andere Taktprogramme, bevor du Menüpunkt 8 wählst.** Bei **8** und **6** stoppt TT vorübergehend und kann dann nicht drosseln. Für die WGP-Suche nutzt das Programm die GPU-Schnittstelle pp_od_clk_voltage und für jeden Takt die Standardspannung aus dem [TT-Quellcode](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/src/main.rs).
+3. Mit der besten bestandenen Maske prüft das Programm auch die Zwischenpunkte bis zum Zieltakt. Pro Schritt senkt es die Spannung um 5 mV, insgesamt höchstens um 40 mV. Die Suche an diesem Takt endet bei einem Rechenfehler oder sobald der Median der gemessenen Spannung nicht mehr sinkt. Dann prüft das Programm den letzten bestandenen Wert mit 10 mV Reserve erneut. Es geht dabei höchstens bis zur ursprünglichen Spannung. Die zusätzliche Reserve muss messbar sein. Diese Einstellungen sind experimentell.
+
+   Fehlt ein VDDGFX-Wert oder ist er fehlerhaft, stoppt der Lauf. Schon ein einzelner Messwert mehr als 8 mV über dem Sollwert reicht für einen Abbruch. Beim Wechsel gilt kurzzeitig der höhere der beiden Maximalwerte. Unter Ziellast darf die Spannung höchstens 8 mV nach oben oder unten abweichen. Der Median des Takts darf höchstens 3 % unter dem Ziel liegen. Zwischen zwei Messungen liegen etwa 250 ms. Kürzere Spitzen können unentdeckt bleiben.
+4. Zum Schluss testet TT den Entwurf mindestens 15 Minuten mit wechselnder Last. Die beste WGP-Maske bestimmt den höchsten Takt. Unterhalb des Starttakts gelten die TT-Standardpunkte. Den Entwurf findest du unter `/var/lib/bc250-cu-autotest/state.draft.toml`. Die ursprüngliche TOML-Datei bleibt unangetastet. Nach einem normalen Testende stellt das Programm die Ausgangsmaske und TT wieder her.
+5. Lies den Bericht unter **14**. Beim eigenständigen GPU-Lauf ersetzt das Programm die TOML-Datei erst, wenn du **10** bestätigst. Dabei startet TT neu. Die Tabelle der Stützpunkte wird neu geschrieben und kann ihre Kommentare verlieren. Die WGP-Maske bestätigst du separat. Nach dem kombinierten GPU-Test brauchen **15** und **17** die geprüfte Kurve.
+
+   Wenn du die Änderung zurücknehmen möchtest, wähle bei Bedarf **18**, dann **16** und **11**. Das Programm prüft zuerst die Sicherung. Es überschreibt keine nachträglichen manuellen Änderungen.
 
 </details>
 
 <details>
 <summary>Bericht lesen und Ergebnisse bewerten</summary>
 
-`state.json` und `state.txt` liegen neben der TOML-Sicherung. Ein Folgelauf archiviert den vorherigen JSON-Stand. **3**, **13**, **4** und **7** ersetzen die aktive Auswertung und erlauben keine Übernahme. Die Simulation verwendet getrennt `.simulation.json` im Klon. D bezeichnet die Werks-WGPs. Die vier Masken stehen für SE0.SH0 bis SE1.SH1, Bit 0 bis 4 entspricht WGP 0 bis 4.
+Neben der TOML-Sicherung liegen die Berichte `state.json` und `state.txt`. Beim nächsten Lauf archiviert das Programm die vorherige JSON-Datei. **3**, **13**, **4** und **7** ersetzen den aktuellen Bericht. Ihre Ergebnisse kannst du nicht direkt übernehmen. Die Simulation speichert ihre Daten separat in `.simulation.json` im Projektordner.
+
+Im Bericht steht D für ein ab Werk aktives WGP. Die vier Masken gehören zu SE0.SH0 bis SE1.SH1. Die Bits 0 bis 4 stehen jeweils für die WGPs 0 bis 4.
 
 Lesebeispiel für eine Zeile im Bericht
 
@@ -189,64 +256,114 @@ Lesebeispiel für eine Zeile im Bericht
 SE0.SH1       D     D     D    --  PASS
 ```
 
-Spalte 4 in Zeile `SE0.SH1` ergibt die Kennung `0.1.4` für Menüpunkt 13. Dieses WGP hat bei 1500 MHz bestanden. Für Spalte 3 fehlt ein Einzelresultat. Die Zeile sagt nichts über andere Takte aus.
+Lies die Zeile `SE0.SH1` von links nach rechts. In Spalte 4 steht PASS. Für **13** gibst du also `0.1.4` ein, wenn du dieses WGP noch einmal testen möchtest. Es hat bei 1500 MHz bestanden. Für andere Takte gilt das Ergebnis nicht. Die beiden Striche in Spalte 3 bedeuten, dass dort kein Einzeltest vorliegt.
 
-1. Die 24-CU-Referenz muss fehlerfrei laufen. Der OpenGL-Test vergleicht Stichproben mit Python. Vulkan prüft Rechenwerte gegen die CPU und wiederholte Grafikbilder auf Abweichungen.
-2. Jedes zusätzliche WGP muss einzeln mehr Durchsatz zeigen. Gefordert sind über 2 % pro zusätzlichem WGP und mehr als die dreifache Summe der medianen absoluten Abweichungen. Bei der Endauswahl wird jedes WGP auch einzeln aus der Gruppe entfernt und der Durchsatz verglichen. Das ist ein indirekter Nachweis. Treiber, thermische Regelung und Hintergrundlast beeinflussen die Messung.
-3. PASS gilt nur für die geprüfte Last. FAIL bedeutet einen Verifikationsfehler. SUSPECT umfasst unklaren Durchsatz oder einen unterbrochenen Versuch. TIMEOUT, CRASH und THERMAL stoppen den Lauf. UNTESTED bedeutet ungeprüft. Kein Status beweist einen physischen Defekt. Leistung und Spannung können als null fehlen.
-4. Bei regulärem Abbruch stellt der Manager die gesicherten Register wieder her. Nach einem Stillstand neu starten und **9** prüfen. Nach einem Prozessabbruch mit verbliebenem TT-Profil zuerst **19** und bei unklarem Registerzustand neu starten. Bei abweichendem Systemstand neuen Test beginnen. Es gibt keinen automatischen Teststart. Der Zustand wird vor dem Maskenwechsel und vor dem Rückweg atomar gespeichert.
+**Wie kommt das Ergebnis zustande?**
 
-</details>
+Zuerst muss die Referenz mit 24 CU fehlerfrei laufen. Der OpenGL-Test vergleicht Stichproben mit Werten, die Python berechnet hat. Vulkan vergleicht Rechenergebnisse mit der CPU und prüft, ob wiederholt gezeichnete Bilder voneinander abweichen.
 
-<details>
-<summary>Übernahme, Rückweg und Deinstallation</summary>
+Jedes zusätzliche WGP muss den Durchsatz um mehr als 2 % steigern. Der Zuwachs muss außerdem größer sein als das Dreifache der Summe der medianen absoluten Abweichungen. So berücksichtigt der Test, wie stark die Messwerte schwanken. Zum Vergleich entfernt das Programm nacheinander jedes WGP aus der Gruppe und misst erneut. Das ist ein indirekter Nachweis. Treiber, Temperaturregelung und Programme im Hintergrund können das Ergebnis beeinflussen.
 
-**15** aktiviert das beste Ergebnis live. **17** speichert es separat für den nächsten Start. Beide verlangen einen abgeschlossenen Volltest beim maximalen TT-Stützpunkt und eine erneute Bestätigung. Sie ändern den Governor nicht dauerhaft. Der eigene Dienst prüft Kernel und TOML und setzt vor dem Schreiben eine Startsperre. Sie bleibt bis zum geordneten Dienstende bestehen. Bei erkanntem Fehler versuchen die eigenen Wächter, die Werksmaske bzw. die gesicherte TT-Datei wiederherzustellen. Manuelle Änderungen werden nicht überschrieben. Bei Startproblemen im Bootmenü einmalig `systemd.mask=bc250-cu-autotest.service` an die Kernelzeile anhängen. Dann **18** und **16** ausführen. **10** richtet `bc250-autotest-curve.service` ein, **15** startet `bc250-autotest-live` für die Sitzung. Für neue Tests die eigenen Profile zuerst mit **18**, **16** und **11** zurücknehmen. Der englische Originaleditor unter **20** erlaubt manuelle Änderungen außerhalb der Testlogik.
+- **PASS** gilt nur für die geprüfte Last.
+- **FAIL** bedeutet, dass die Überprüfung fehlgeschlagen ist.
+- **SUSPECT** erscheint, wenn der Durchsatz keine klare Aussage zulässt oder der Versuch abgebrochen ist.
+- **TIMEOUT**, **CRASH** und **THERMAL** beenden den Lauf.
+- **UNTESTED** bedeutet, dass der Test noch aussteht.
 
-Vor der Deinstallation **18**, **16** und bei übernommener Kurve **11** verwenden, gegebenenfalls **19** verwenden, 24 CU herstellen und den Klon entfernen. Ergebnisse und Sicherungen bleiben unter `/var/lib/bc250-cu-autotest`. Entferne sie erst nach eigener Archivierung. Nur für diesen Test hinzugefügte Pakete gegebenenfalls mit `rpm-ostree uninstall` entfernen und neu starten.
+Keine dieser Meldungen beweist einen Hardwaredefekt. Steht bei Leistung oder Spannung `null`, fehlt der Messwert.
 
-</details>
-
-<details>
-<summary>Aktualisierung und Prüfstand</summary>
-
-Beende laufende Tests. Sichere benötigte Ergebnisse und schließe eine gewünschte Fortsetzung vor dem Versionswechsel ab. Führe im Projektordner `git pull --ff-only` aus. Öffne danach `./start.sh` und prüfe die Version sowie die Punkte 2 und 1 erneut.
-
-## Prüfstand · 02.01.2027
-
-**Beta 0.52** · Die GPU-Tests gehen bis 2000 MHz. Die Feinsuche arbeitet in 5-mV-Schritten. Vulkan und OpenGL liefern synthetische Vergleichswerte. Die Bildrate im Spiel kann abweichen. Bei Strg+C wartet der Manager auf das Ende der Lastprozesse. Nach einem Stopp verhindert die Startsperre eine verspätete CPU-Last. Die Temperaturprüfung bleibt bei der GPU- und TT-Rückstellung aktiv. Ein VID-Lesefehler verhindert die Rückstellung der Linux-Taktgrenzen nicht mehr. Scheitert dagegen das Schreiben der CPU-Kurve, bleibt die niedrigere Taktgrenze bis zur Klärung bestehen. Bei ausgefallenen Sensoren fehlt der Temperaturnachweis. Nach einer Sperre zuerst **9** prüfen. Ein Systemstillstand kann die Rückstellung verhindern.
-
-Menü **10** richtet vor dem Schreiben der eigenen Kurve den Dienst `bc250-autotest-recover.service` ein. TT benötigt diesen Dienst bei jedem Start. Er prüft die Sicherung und stellt bei unterbrochener Installation nur den unveränderten eigenen Entwurf zurück. Bei fehlgeschlagener Vorprüfung kann TT nicht starten. Keine Last starten und die Sicherung prüfen. **11** entfernt die Schutzdienste erst nach geprüfter Rücknahme.
-
-**Nach dem Update** · Bereits installierte Dienste verwenden weiterhin ihre alte Programmkopie. Für die neuen Schutzfunktionen diese nach der bestehenden Anleitung entfernen und mit frisch geprüften Ergebnissen erneut einrichten. Profilerkennung und geprüfte Sicherung bleiben aktiv. Direktbefehle enden weiterhin nach einer Aktion. Berichte aus Beta 0.4 bleiben lesbar. Fortsetzen und Übernehmen erfordern dieselbe Programmversion wie der Test. Der Manager liest die Temperaturen direkt und lässt die Lüftersteuerung vollständig unabhängig. Ein Update ändert bereits installierte Startprofile nicht. Um alte Abhängigkeiten zu entfernen, nutze bei einem vorhandenen CU-Startprofil zuerst **18** und richte es bei Bedarf nach einem neuen Volltest mit **17** wieder ein. Lokal prüfbar mit `python3 -B -m unittest -v` und `bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh`. Der zweite Test prüft die Originaldatei gegen ihren Hash und simuliert PCI, Treibermaske und UMR. Linux-Dienste, GPU-Last, Stromausfall und Startdienst sind auf dem Ziel noch zu prüfen. Quellen und Lizenz stehen im [Projekteinstieg](#deutsch).
+Bei einem regulären Abbruch stellt das Programm die gesicherten Register wieder her. Friert der Rechner ein, starte neu und prüfe **9**. Bleibt nach einem Prozessabbruch ein TT-Profil aktiv, wähle zuerst **19**. Starte bei unklarem Registerzustand neu. Wenn sich das System geändert hat, beginne einen neuen Test. Beim Hochfahren startet kein Test von selbst. Vor jedem Maskenwechsel und vor dem Zurückstellen speichert das Programm den Zustand jeweils in einem unteilbaren Schreibvorgang.
 
 </details>
 
-<details>
-<summary>Optional · Direktbefehle und Sprache</summary>
+## Einstellungen übernehmen oder zurücksetzen
 
-Das Menü folgt der Spracheinstellung des Terminals (`LANG`). Beginnt sie mit `de`, erscheint das Menü auf Deutsch, sonst auf Englisch. Nur zum Umschalten für einen Aufruf brauchst du `--lang de` oder `--lang en`. Der Originaleditor ist immer englisch.
+Mit **15** nutzt du die beste geprüfte Maske in der laufenden Sitzung. Mit **17** speicherst du sie für den nächsten Start. Beide Schritte verlangen einen abgeschlossenen Volltest am höchsten TT-Stützpunkt und deine erneute Bestätigung. Sie ändern den Governor nicht dauerhaft.
 
-Hänge den Befehl an `./start.sh` an. Beispiel für Menüpunkt 13 mit WGP-Kennung `./start.sh single 0.1.4`. Für **8** funktioniert auch `tune`.
+**Wenn der Rechner nicht mehr richtig startet**, ergänze im Bootmenü für diesen einen Start die Kernelzeile um `systemd.mask=bc250-cu-autotest.service`. Wähle danach **18** und **16**.
 
-`./start.sh suite --dry-run`
+Der Startdienst prüft Kernel und TOML-Datei. Vor dem Schreiben setzt er eine Sperre, die erst beim geordneten Beenden des Dienstes verschwindet. Bei einem Fehler versuchen die Überwachungsdienste, die Werksmaske oder die gesicherte TT-Datei wiederherzustellen. Manuelle Änderungen bleiben erhalten.
 
-1 `check` · 2 `sensors` · 3 `reference` · 4 `quick` · 5 `full` · 6 `undervolt` · 7 `long` · 8 `all` · 9 `last` · 10 `accept-curve` · 11 `undo-curve` · 12 `resume` · 13 `single` · 14 `report` · 15 `apply` · 16 `stock` · 17 `persist` · 18 `remove` · 19 `recover` · 20 `editor` · 21 `demo` · 22 `cpu-uv` · 23 `cpu-oc` · 24 `suite` · 25 `cpu-live` · 26 `unlock`
+Mit **10** installierst du `bc250-autotest-curve.service`. Mit **15** startest du `bc250-autotest-live` für die aktuelle Sitzung. Nimm die Profile vor neuen Tests mit **18**, **16** und **11** zurück. Im englischen Originaleditor unter **20** änderst du Einstellungen von Hand. Dabei greifen die Prüfungen des Autotests nicht.
 
-Gesamtlauf und Bericht ohne Hardware ausprobieren
+### So entfernst du den Autotest
+
+1. Entferne mit **18** die Startautomatik. Stelle mit **16** die 24 CU wieder her. Wenn du eine Kurve übernommen hast, stelle mit **11** die vorherige Kurve wieder her.
+2. Entferne bei Bedarf mit **19** ein verbliebenes TT-Profil. Prüfe, ob 24 CU aktiv sind, bevor du den heruntergeladenen Projektordner löschst.
+3. Ergebnisse und Sicherungen bleiben unter `/var/lib/bc250-cu-autotest` erhalten. Archiviere sie, bevor du sie löschst.
+4. Entferne mit `rpm-ostree uninstall` nur Pakete, die du ausschließlich für diese Tests installiert hast. Starte danach neu.
+
+## Autotest aktualisieren
+
+Beende laufende Tests und sichere die Ergebnisse, die du behalten möchtest. Falls du einen unterbrochenen Test fortsetzen willst, schließe ihn noch mit der bisherigen Version ab. Führe danach im Projektordner diese Befehle aus.
+
+```bash
+git pull --ff-only
+./start.sh
+```
+
+Prüfe die angezeigte Version. Kontrolliere dann mit **2** die Temperaturen und mit **1** das System.
+
+## Stand der Tests vom 02.01.2027
+
+In **Beta 0.52** testet das Programm GPU-Takte bis 2000 MHz. Bei der Feinsuche ändert es die Spannung in Schritten von 5 mV. Die Vergleiche mit Vulkan und OpenGL zeigen, wie die GPU bei diesen Tests abschneidet. Die Bildrate in deinem Spiel kann anders ausfallen.
+
+Wenn du Strg+C drückst, wartet das Programm, bis alle Lastprozesse beendet sind. Eine Sperre verhindert, dass die CPU-Last danach verspätet startet. Während die GPU und TT auf die vorherigen Einstellungen zurückkehren, läuft die Temperaturüberwachung weiter.
+
+Auch wenn sich die VID nicht lesen lässt, stellt das Programm die Linux-Taktgrenzen wieder her. Kann es die CPU-Kurve nicht schreiben, bleibt die niedrigere Taktgrenze bestehen, bis du die Ursache geklärt hast. Fallen Sensoren aus, fehlen verlässliche Temperaturwerte. **Wenn der Rechner einfriert, kann die Wiederherstellung scheitern.** Prüfe nach einer Sperre zuerst **9**.
+
+Bevor **10** die Kurve schreibt, richtet das Programm `bc250-autotest-recover.service` ein. TT braucht diesen Dienst bei jedem Start. Er prüft die Sicherung. Nach einer unterbrochenen Installation stellt er die vorherige Datei nur wieder her, wenn der installierte Entwurf noch unverändert ist. **Schlägt die Vorprüfung fehl, kann TT nicht starten. Starte keinen Belastungstest und prüfe die Sicherung.** Erst wenn die vorherige Kurve nachweislich wieder aktiv ist, entfernt **11** die Schutzdienste.
+
+### Was du nach dem Update beachten solltest
+
+Installierte Dienste verwenden weiterhin ihre bisherige Programmkopie. Auch Startprofile bleiben erhalten. Damit die neuen Schutzfunktionen greifen, entferne die alten Dienste wie oben beschrieben und richte sie mit frisch geprüften Ergebnissen wieder ein. Wenn du bereits ein CU-Startprofil nutzt, entferne es zuerst mit **18**. Nach einem neuen Volltest kannst du es mit **17** wieder einrichten.
+
+Du kannst Berichte aus Beta 0.4 weiterhin lesen. Wenn du einen Test fortsetzen oder sein Ergebnis übernehmen möchtest, brauchst du dieselbe Programmversion wie beim Test. Das Programm erkennt weiterhin Profile, prüft die Sicherung und liest die Temperaturen direkt aus. Die Lüftersteuerung bleibt unabhängig. Direktbefehle enden nach einer Aktion.
+
+### So prüfst du die Software lokal
+
+Führe den ersten Befehl im Projektordner aus. Ersetze im zweiten den Beispielpfad durch den Pfad zur Originaldatei.
+
+```bash
+python3 -B -m unittest -v
+bash test_bridge.sh /pfad/zum/bc250-cu-live-manager.sh
+```
+
+Der zweite Test vergleicht die Prüfsumme der Originaldatei mit dem erwarteten Wert und simuliert PCI, Treibermaske und UMR. Das Verhalten der Linux-Dienste, echte GPU-Last, Stromausfall und der Startdienst müssen noch am BC-250 geprüft werden. Quellen und Lizenz findest du im [Projekteinstieg](https://github.com/ArbtoS/bc250-cu-autotest#deutsch).
+
+## Direktbefehle und Sprache
+
+Die Sprache richtet sich nach der Terminaleinstellung `LANG`. Beginnt der Wert mit `de`, erscheint das Menü auf Deutsch, sonst auf Englisch. Mit `--lang de` oder `--lang en` wechselst du die Sprache für einen einzelnen Aufruf. Der Originaleditor bleibt auf Englisch.
+
+Bei Direktaufrufen von **6**, **7** und **8** legst du die Dauer mit `--minutes` fest. Ohne Angabe gelten 15 Minuten. Bei **7** testest du standardmäßig 24 CU. Mit `--best` verwendest du die geprüfte Maske.
+
+Die [Menütabelle](#alle-26-funktionen) enthält alle Direktbefehle. Für **13** die WGP-Kennung angeben, zum Beispiel `./start.sh single 0.1.4`. Für **8** funktioniert auch `./start.sh tune`.
+
+Gesamtlauf ohne Hardware simulieren
+
+```bash
+./start.sh suite --dry-run
+```
+
+GPU-Lauf simulieren und Bericht anzeigen
 
 ```bash
 ./start.sh all --dry-run
 ./start.sh report --dry-run
 ```
 
-**Echte Last** — nur nach erfolgreicher Vorprüfung. Die Beispiele sind getrennte Aufrufe. Der zweite setzt eine geprüfte Maske voraus.
+**Beide Beispiele belasten deine Hardware.** Führe sie erst nach erfolgreicher Vorprüfung aus. Wähle den Befehl, den du brauchst. Der erste startet einen Volltest mit eigenen Taktstufen.
 
 ```bash
 ./start.sh full --clocks 1500,1700,1850,2000 --cpu 85 --gpu 80
+```
+
+Für den zweiten Befehl brauchst du eine geprüfte Maske. Damit testest du sie 60 Minuten lang.
+
+```bash
 ./start.sh long --best --minutes 60
 ```
 
-`--clocks` gilt für `quick`, `single`, `full` und `all`. Gib MHz aufsteigend ohne Leerzeichen und Wiederholungen an, beginnend bei 1500 MHz und höchstens bis 2000 MHz innerhalb des TT-Profils. `--cpu` (1–90 °C) und `--gpu` (1–85 °C) setzen ganze Gradwerte für den Abbruch. Die Beispiele senken beide Grenzen. Alle Optionen zeigt `./start.sh --help`.
+Mit `--clocks` legst du für `quick`, `single`, `full` und `all` die Taktstufen in MHz fest. Beginne bei 1500 MHz und gib die Werte aufsteigend ohne Leerzeichen oder Wiederholungen an. Bleibe innerhalb des TT-Profils und gehe höchstens bis 2000 MHz.
 
-</details>
+Mit `--cpu` (1–90 °C) und `--gpu` (1–85 °C) setzt du die Abschaltgrenzen in ganzen Grad. Im ersten Beispiel liegen beide Grenzen niedriger als in der Standardeinstellung. Alle Optionen findest du mit `./start.sh --help`.

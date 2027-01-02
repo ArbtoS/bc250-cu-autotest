@@ -58,10 +58,19 @@ class CurveTests(unittest.TestCase):
         self.assertGreater(len(self.hw.watching),5)
         self.assertIsNone(self.hw.watch)
         self.assertEqual(self.hw.current,self.hw.original)
-        self.assertEqual(data["curve"]["points"],{"1500":790})
+        self.assertEqual(data["curve"]["points"],{"1500":785})
         self.assertEqual(data["probes"]["search/1500/770"]["status"],"SUSPECT")
         draft=linux.validated_draft(self.hw,data,self.path)
-        self.assertEqual(points(draft),[(500,700),(1500,790)])
+        self.assertEqual(points(draft),[(500,700),(1500,785)])
+        for key in ("reserve/1500/785","dynamic/1500/785"):
+            row=data["probes"][key]
+            measured=row.pop("measured_mv")
+            with self.assertRaises(Stop):
+                linux.validated_draft(self.hw,data,self.path)
+            row["measured_mv"]=794
+            with self.assertRaises(Stop):
+                linux.validated_draft(self.hw,data,self.path)
+            row["measured_mv"]=measured
         self.path.with_suffix(".draft.toml").write_bytes(SIM_CONFIG)
         with self.assertRaises(Stop):
             linux.validated_draft(self.hw,data,self.path)
@@ -156,6 +165,7 @@ class CurveTests(unittest.TestCase):
         board.raw=SIM_CONFIG
         board.fixed=None
         board.guard=Mock()
+        board.rail=Mock(return_value=(1500,790))
         config=self.folder/"config.toml"
         config.write_bytes(SIM_CONFIG)
         port=self.folder/"pp_od_clk_voltage"

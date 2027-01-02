@@ -2,10 +2,10 @@
 import hashlib
 import re
 import tomllib
-from core import Stop, atomic
+from core import MAX_GPU, Stop, atomic
 
 DAILY_OFFSET = 50  # MHz unter der höchsten bestandenen Stufe, sofern über dem Starttakt
-STEP = 10  # mV je Absenkung
+STEP = 5  # mV je Suchschritt, unabhängig von der Alltagsreserve
 DEPTH = 40  # mV maximale Absenkung gegenüber dem eigenen TT-Ausgangspunkt
 RESERVE = 10  # mV Abstand zum letzten bestandenen Suchpunkt
 PROBE = 15  # Sekunden Mindestlast je Suchpunkt
@@ -82,6 +82,8 @@ def render(raw, selected):
     if any(set(p)!={"frequency","voltage"} for p in original.pop("safe-points")):
         raise Stop("TT schema")
     limit=max(selected)
+    if limit>MAX_GPU:
+        raise Stop("GPU MHz")
     frequencies=sorted({f for f,v in pairs if f<=limit}|set(selected))
     prefix=re.split(r"(?m)^[ \t]*\[\[safe-points\]\][ \t]*$",text)[0]
     if prefix==text:
@@ -158,6 +160,8 @@ def tune(session):
         hw.watch.cooldown()
     peak=data.setdefault("peak_result",data["best"])
     top=peak["mhz"]
+    if top>MAX_GPU:
+        raise Stop("GPU MHz")
     # Den reduzierten Alltagstakt separat unter Last belegen, niemals nur interpolieren.
     if top-low>=DAILY_OFFSET and session.plan.get("total"):
         top-=DAILY_OFFSET
@@ -183,14 +187,25 @@ def tune(session):
         if not probe(session,f,start,"baseline",PROBE):
             raise Stop(f"baseline {f} MHz")
         last=start
+        measured=data["probes"][f"baseline/{f}/{start}"]["measured_mv"]
         for v in range(start-STEP,max(700,previous,start-DEPTH)-1,-STEP):
             if not probe(session,f,v,"search",PROBE):
                 break
+            # 5 mV Sollabstand können kleiner als die Sensorauflösung sein.
+            # Eine nicht messbare Absenkung nicht als zusätzliche Reserve werten.
+            point=data["probes"][f"search/{f}/{v}"]
+            if point["measured_mv"]>=measured:
+                point.update(status="SUSPECT",reason="VDDGFX plateau")
+                session.save()
+                break
+            measured=point["measured_mv"]
             last=v
         data.setdefault("voltage_min",{})[str(f)]=last
         final=min(start,last+RESERVE)
         if not probe(session,f,final,"reserve",RECHECK):
             raise Stop(f"reserve {f} MHz")
+        if final>last and data["probes"][f"reserve/{f}/{final}"]["measured_mv"]<=measured:
+            raise Stop(f"VDDGFX reserve {f} MHz")
         chosen[f]=previous=final
     draft=render(raw,chosen)
     if not probe(session,top,chosen[top],"dynamic",session.plan.get("seconds",DYNAMIC),draft):

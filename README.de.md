@@ -1,6 +1,6 @@
 [English](https://github.com/ArbtoS/bc250-cu-autotest#english) · [Deutsch](https://github.com/ArbtoS/bc250-cu-autotest#deutsch)
 
-# BC-250 CU Autotest · Beta 0.51
+# BC-250 CU Autotest · Beta 0.52
 
 [**Anleitung**](https://github.com/ArbtoS/bc250-cu-autotest#anleitung) · [Alle 26 Menüpunkte](https://github.com/ArbtoS/bc250-cu-autotest#alle-26-funktionen)
 

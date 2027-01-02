@@ -17,7 +17,7 @@ import urllib.request
 from functools import reduce
 from operator import or_
 from pathlib import Path
-from core import atomic, Stop, VERSION, mask
+from core import atomic, Stop, VERSION, mask, MAX_GPU
 from curve import standard_curve, reference_raw, DEPTH, READBACK, baseline, points, render
 from safety import Watch, protected_change
 from runs import stamp
@@ -80,11 +80,25 @@ def tune_status(board):
                 and int(read(sensor))>0, TT_max_MHz=maximum(board.raw))
 
 
+def checked_voltage(mhz,mv,table,transient=False):
+    """Jeden Messpunkt prüfen. TT verwendet den nächsthöheren Spannungsstützpunkt."""
+    if not table or not mhz or mhz<0 or mhz>MAX_GPU:
+        raise Stop(f"GPU MHz {mhz}")
+    if not mv or mv<0:
+        raise Stop("VDDGFX missing")
+    nominal=next((v for f,v in table if mhz<=f),table[-1][1])
+    # Beim Abtakten unter TT darf die Spannung niedriger sein. Für den
+    # festen Modus und den Lastpunkt gilt zusätzlich die untere Grenze.
+    if mv>nominal+READBACK or (not transient and mhz>=table[-1][0]*(1-TOLERANCE) and mv<nominal-READBACK):
+        raise Stop(f"VDDGFX {mv} mV / {nominal} mV @ {mhz} MHz")
+    return mv
+
+
 def profile(raw, mhz):
     """TT nutzt die Spannung des nächsthöheren Stützpunkts. Alle kleineren Punkte erhalten."""
     data = tomllib.loads(raw)
     points = sorted(data["safe-points"], key=lambda p:p["frequency"])
-    if not points[0]["frequency"] < mhz <= points[-1]["frequency"]:
+    if not points[0]["frequency"] < mhz <= min(MAX_GPU,points[-1]["frequency"]):
         raise Stop("TT MHz")
     parts = re.split(r"(?m)^\s*\[\[safe-points\]\]\s*$", raw)
     if len(parts) != len(points)+1:
@@ -191,6 +205,8 @@ def verify(text):
 
 
 class Board:
+    voltage_table=None  # Nur während kontrollierter GPU-Profile gesetzt.
+
     def __init__(self, plan, testing=True):
         self.plan = plan
         self.changed = False
@@ -299,12 +315,50 @@ class Board:
         """systemd bindet die Testdatei ausschließlich im Mount-Namespace von TT ein."""
         self.dynamic(profile(reference_raw(self).decode(),mhz))
 
+    def rail(self):
+        """Die GPU-Schiene nur am verifizierten VDDGFX-Kanal dieses Boards lesen."""
+        table=self.voltage_table
+        freq=int(read(self.gpu/"freq1_input"))/1e6
+        sensor=self.gpu/"in0_input"
+        mv=int(read(sensor)) if sensor.is_file() else None
+        if table and table is self.voltage_table:
+            label=self.gpu/"in0_label"
+            if not label.is_file() or read(label).casefold()!="vddgfx":
+                raise Stop("VDDGFX label")
+            fault=self.gpu/"in0_fault"
+            if fault.exists() and read(fault)!="0":
+                raise Stop("VDDGFX fault")
+            checked_voltage(freq,mv,*table)
+        return freq,mv
+
+    def monitor_tt(self,raw):
+        """Den Wächter auch an die bestätigte Kurve im Sitzungs- und Startdienst binden."""
+        self.arm_voltage(points(raw))
+
+    def arm_voltage(self,table,transient=False):
+        """Unveränderliche Tabelle an Lastpfad und unabhängigen Wächter übergeben."""
+        if not table or table[-1][0]>MAX_GPU:
+            raise Stop("GPU MHz")
+        self.voltage_table=(tuple(table),transient)
+        if self.watch:
+            self.watch.gpu_reader=self.rail
+
+    def transition(self,table):
+        """Beim Umschalten höchstens den höheren der beiden Sollwerte zulassen."""
+        if table[-1][0]>MAX_GPU:
+            raise Stop("GPU MHz")
+        # Beim ersten Wechsel und nach Rückstellung gilt noch das gesicherte Profil.
+        old=self.voltage_table[0] if self.voltage_table else points(self.raw)
+        self.arm_voltage([(MAX_GPU,max(old[-1][1],table[-1][1]))],transient=True)
+        self.rail()
+
     def fixed_clock(self,mhz,mv):
         """TT gezielt anhalten. Nur die vom TT-Treiber verwendete GPU-Schnittstelle schreiben."""
         self.guard()
         reference=baseline(reference_raw(self),mhz)
         if not self.watch or not self.plan.get("tune") or not max(700,reference-DEPTH)<=mv<=reference<=1129:
             raise Stop("fixed clock")
+        self.transition([(mhz,mv)])
         self.changed=True
         atomic(FIXED,f"{mhz} {mv}\n".encode())
         if self.fixed is None:
@@ -319,6 +373,7 @@ class Board:
                 self.guard()
                 if control.write(cmd)!=len(cmd):
                     raise Stop("pp_od_clk_voltage")
+        self.arm_voltage([(mhz,mv)])
         time.sleep(0.5)
         self.guard()
 
@@ -328,12 +383,15 @@ class Board:
             self.watch.check()
         if CONFIG.read_bytes()!=self.raw:
             raise Stop("TT configuration changed")
+        table=points(raw)
+        self.transition(table)
         self.changed=True
         atomic(TEMP,raw)
         OVERRIDE.parent.mkdir(exist_ok=True,parents=True)
         atomic(OVERRIDE,f"[Service]\nBindReadOnlyPaths={TEMP}:{CONFIG}\n".encode())
         run("systemctl","daemon-reload")
         run("systemctl","restart",TT)
+        self.arm_voltage(table)
         self.fixed=None
         time.sleep(1)
         pid = run("systemctl","show",TT,"-p","MainPID","--value")
@@ -351,6 +409,10 @@ class Board:
             self.dirty=False
         finally:
             if self.changed:
+                # Die eigene Referenz gilt nicht für die gesicherte Nutzerkurve.
+                self.voltage_table=None
+                if self.watch:
+                    self.watch.gpu_reader=None
                 reset_clock()
                 if CONFIG.read_bytes()!=self.raw:
                     raise Stop("TOML")
@@ -376,10 +438,10 @@ class Board:
             return int(read(p))/scale if p.exists() else None
         temps=self.temperatures()
         self.check_limits(temps)
-        freq=value("freq1_input",1e6)
+        freq,mv=self.rail()
         if not freq:
             raise Stop("sensor MHz")
-        return dict(**temps,mhz=freq,mv=value("in0_input",1),watts=value("power1_average",1e6))
+        return dict(**temps,mhz=freq,mv=mv,watts=value("power1_average",1e6))
 
     def guard(self):
         if self.watch:
@@ -473,8 +535,11 @@ class Board:
             if self.fixed or row["phase"]=="dynamic":
                 observed=[s["mv"] for s in samples[first+4:] if abs(s["mhz"]-row["mhz"])<=row["mhz"]*TOLERANCE]
                 expected=self.fixed[1] if self.fixed else row["mv"]
+                # Der Median darf eine einzelne Spitze im Lastblock nicht verdecken.
+                for sample in samples[first:]:
+                    checked_voltage(sample["mhz"],sample["mv"],((row["mhz"],expected),))
                 if (not observed or not all(observed)
-                        or abs(statistics.median(observed)-expected)>READBACK):
+                        or any(abs(v-expected)>READBACK for v in observed)):
                     raise Stop("VDDGFX readback")
                 row["measured_mv"]=statistics.median(observed)
                 row["measured_mhz"]=statistics.median(clocks)
@@ -612,12 +677,17 @@ def validated_draft(board,data,path):
         raise Stop("TT draft / hardware")
     chosen={int(f):v for f,v in curve["points"].items()}
     top=max(chosen)
-    if top!=best["mhz"]:
+    if top>MAX_GPU or top!=best["mhz"]:
         raise Stop("MHz")
     keys=[f"reserve/{f}/{v}" for f,v in chosen.items()]+[f"dynamic/{top}/{chosen[top]}"]
     for key in keys:
         row=data["probes"][key]
-        if row["status"]!="PASS" or row["mask"]!=best["mask"] or row["measurements"][0]["errors"]:
+        phase,f,v=key.split("/")
+        measured=row.get("measured_mv")
+        # Vor der Übernahme auch den Messnachweis für genau diesen Sollwert prüfen.
+        if (row["status"]!="PASS" or row["mask"]!=best["mask"] or row["measurements"][0]["errors"]
+                or (row.get("phase"),row.get("mhz"),row.get("mv"))!=(phase,int(f),int(v))
+                or type(measured) not in (int,float) or not abs(measured-int(v))<=READBACK):
             raise Stop(key)
     draft=render(reference_raw(board),chosen)
     if path.with_suffix(".draft.toml").read_bytes()!=draft or hashlib.sha256(draft).hexdigest()!=curve["sha256"]:
@@ -675,6 +745,7 @@ def replace_curve(board,draft,remember=False,handover=None,prepare=None,undo=Fal
             raise Stop("TT config changed")
         # Beim Rückweg niemals den gerade verworfenen UV-Entwurf neu aktivieren.
         target=draft if undo else board.raw
+        board.voltage_table=None
         write_config(target)
         run("systemctl","restart",TT)
         if CONFIG.read_bytes()!=target or not active(TT):
@@ -686,15 +757,21 @@ def replace_curve(board,draft,remember=False,handover=None,prepare=None,undo=Fal
         if prepare:
             prepare()
         watch.check()
+        if handover:
+            board.transition(points(draft))
+            watch.check()
         changed=True
         write_config(draft)
         run("systemctl","restart",TT)
+        if handover:
+            board.monitor_tt(draft)
         time.sleep(2)
         board.guard()
         pid=run("systemctl","show",TT,"-p","MainPID","--value")
         if CONFIG.read_bytes()!=draft or Path("/proc/"+pid+"/root"+str(CONFIG)).read_bytes()!=draft:
             raise Stop("TT config")
         if handover:
+            board.guard()
             watch.check()
             handover()
     print("OK",CONFIG,record["after"])

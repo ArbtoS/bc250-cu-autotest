@@ -2,7 +2,7 @@
 
 [English](#english) · [Deutsch](#deutsch)
 
-## BC-250 CU Autotest · Beta 0.51
+## BC-250 CU Autotest · Beta 0.52
 
 [**User guide**](#user-guide) · [All 26 menu options](#all-26-functions)
 
@@ -132,7 +132,7 @@ Each WGP contains two compute units (CUs). The mask selects active WGPs. TT mean
 7. **Option 23 only** · Optional CPU overclocking in 25 MHz steps up to 3600 MHz following a verified voltage reduction. Insufficient headroom skips OC. The daily clock is one step below the best OC result, bounded by the successful baseline.
 
 <details>
-<summary>Beta 0.51 · How the complete run selects a gaming profile</summary>
+<summary>Beta 0.52 · How the complete run selects a gaming profile</summary>
 
 **Choose 24.** Allow several hours. Remaining time estimates planned load phases. Cooldowns, additional masks, Vulkan verification and retries can extend the run.
 
@@ -179,7 +179,7 @@ An independent monitor samples both channels roughly every 250 ms during tests, 
 
 1. Run **2** and **1**. The combined test requires an enabled TT service, compatible safe-points TOML and VDDGFX telemetry. Only a live test can verify write support.
 2. Run **8**. Both **8** and **6** temporarily stop TT. The WGP scan uses the standard voltage for each frequency according to the [TT source](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/src/main.rs) and the GPU pp_od_clk_voltage interface. TT cannot throttle while stopped. Keep other clock tools closed.
-3. With the best passing mask the tool also checks intermediate points between the starting and target clock. It reduces voltage in 10 mV steps by up to 40 mV. A calculation error ends the search at that point. It retests the last passing value with 10 mV headroom up to the original voltage. These are experimental parameters. Missing telemetry or a median deviation above 8 mV or 3% frequency under load stops the run.
+3. With the best passing mask the tool also checks intermediate points between the starting and target clock. It reduces voltage in 5 mV steps by up to 40 mV. A calculation error ends the search at that point. It retests the last passing value with 10 mV headroom up to the original voltage. These are experimental parameters. The search at this clock ends when the measured median voltage stops falling. Added headroom must also be measurable. Missing or faulty VDDGFX readings and any single sample more than 8 mV above target stop the run. Transitions between test points temporarily use the higher maximum. At target load the 8 mV tolerance applies in both directions. Median clock must reach at least 97% of target. Monitoring polls roughly every 250 ms and can miss shorter spikes.
 4. TT then checks the temporary draft under varying loads for at least 15 minutes. Its maximum frequency is that of the best WGP mask. Points below the starting frequency use TT defaults. The draft is stored at `/var/lib/bc250-cu-autotest/state.draft.toml`. Normal completion restores the original mask and governor. The test leaves the original TOML untouched.
 5. Review **14**. For a standalone GPU run, only a confirmed **10** replaces the TOML and restarts TT. The safe-point table is regenerated and may lose comments. WGP activation requires separate confirmation. After a combined scan, **15** and **17** require the tested curve. To revert, use **18** if necessary, then **16** and **11**. Rollback checks the backup and refuses to overwrite subsequent manual changes.
 
@@ -222,7 +222,7 @@ Finish running tests and any planned resume before changing versions. Save resul
 
 ## Validation · 02.01.2027
 
-**Beta 0.51 safety update** · On Ctrl+C the manager waits for load processes to exit. A stop blocks delayed CPU load. Temperature monitoring remains active during GPU and TT rollback. Linux CPU clock limits are restored even if the VID read fails. If a CPU curve write fails, the lower clock cap stays in place. Failed sensors cannot provide temperature evidence. Check **9** after a lock. A frozen system can prevent rollback.
+**Beta 0.52** · GPU tests are capped at 2000 MHz. Voltage tuning uses 5 mV steps. Vulkan and OpenGL provide synthetic comparisons. In-game frame rates can differ. On Ctrl+C the manager waits for load processes to exit. A stop blocks delayed CPU load. Temperature monitoring remains active during GPU and TT rollback. Linux CPU clock limits are restored even if the VID read fails. If a CPU curve write fails, the lower clock cap stays in place. Failed sensors cannot provide temperature evidence. Check **9** after a lock. A frozen system can prevent rollback.
 
 Option **10** enables `bc250-autotest-recover.service` before writing the curve. TT requires this service at every start. It checks the backup and restores only an unchanged manager draft after an interrupted installation. If the check fails, TT cannot start. Avoid load and check the backup. **11** removes protection services after verified rollback.
 
@@ -275,7 +275,7 @@ Thanks to mrfrakes and the contributors to [bc250_smu_oc](https://github.com/bc2
 
 [English](#english) · [Deutsch](#deutsch)
 
-## BC-250 CU Autotest · Beta 0.51
+## BC-250 CU Autotest · Beta 0.52
 
 [**Anleitung**](#anleitung) · [Alle 26 Menüpunkte](#alle-26-funktionen)
 
@@ -407,7 +407,7 @@ Ein WGP umfasst zwei Compute Units (CU). Die Maske legt die aktiven WGPs fest. T
 7. **Nur Menü 23** · Optionaler CPU-OC-Versuch in 25-MHz-Schritten bis 3600 MHz nach bestätigter Spannungsabsenkung. Die niedrigste bestandene Kurvenstufe erhält Reserve. Bei unzureichender Reserve entfällt OC. Die Alltagseinstellung bleibt eine Stufe unter dem besten OC-Ergebnis, mindestens beim Ausgangstakt der erfolgreichen Reihe.
 
 <details>
-<summary>Beta 0.51 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
+<summary>Beta 0.52 · Wie der Gesamtlauf das Gaming-Profil auswählt</summary>
 
 **Menü 24 genügt.** Plane mehrere Stunden ein. Die Restzeit ist eine Schätzung für die noch geplanten Lastphasen. Abkühlpausen, zusätzliche Masken, Vulkan-Prüfungen und Wiederholungen können den Lauf verlängern.
 
@@ -454,7 +454,7 @@ Eine unabhängige Überwachung liest beide Kanäle im Abstand von etwa 250 ms, a
 
 1. Prüfe **2** und **1**. Der Kombitest erfordert den aktivierten TT-Dienst, eine passende safe-points-TOML und auslesbare VDDGFX-Werte. Die Schreibfunktion lässt sich erst im Test beurteilen.
 2. Starte **8**. Die Modi **8** und **6** stoppen den TT-Dienst vorübergehend. Der Test verwendet für die WGP-Suche die Standardspannung je Frequenz gemäß [TT-Quellcode](https://github.com/filippor/cyan-skillfish-governor/blob/5b3ee89d987557ca2b0f270c6677e7358d905802/src/main.rs) und die GPU-Schnittstelle pp_od_clk_voltage. TT kann in dieser Phase nicht selbst drosseln. Keine anderen Taktprogramme starten.
-3. Mit der besten bestandenen Maske prüft das Werkzeug auch vorhandene Zwischenpunkte zwischen Start- und Zieltakt. Es senkt die Spannung in Schritten von 10 mV um höchstens 40 mV. Nach einem Rechenfehler endet die Suche an diesem Punkt. Es prüft den letzten bestandenen Wert mit 10 mV Reserve erneut, höchstens bis zur ursprünglichen Spannung. Diese Parameter sind experimentell. Bei fehlender Rückmeldung oder einer Abweichung des Lastmedians über 8 mV bzw. 3 % Takt stoppt der Lauf.
+3. Mit der besten bestandenen Maske prüft das Werkzeug auch vorhandene Zwischenpunkte zwischen Start- und Zieltakt. Es senkt die Spannung in Schritten von 5 mV um höchstens 40 mV. Nach einem Rechenfehler endet die Suche an diesem Punkt. Es prüft den letzten bestandenen Wert mit 10 mV Reserve erneut, höchstens bis zur ursprünglichen Spannung. Diese Parameter sind experimentell. Sinkt der gemessene Spannungsmedian nicht weiter, endet die Suche an diesem Takt. Eine hinzugefügte Reserve muss auch messbar sein. Fehlende oder fehlerhafte VDDGFX-Werte und einzelne Messungen mehr als 8 mV über dem Sollwert stoppen den Lauf. Beim Umschalten zwischen Testpunkten gilt vorübergehend der höhere Maximalwert. Unter Ziellast gilt die Toleranz von 8 mV in beide Richtungen. Der mittlere Takt (Median) darf höchstens 3 % unter dem Ziel liegen. Die Überwachung fragt etwa alle 250 ms ab und kann kürzere Spitzen übersehen.
 4. Zum Schluss prüft TT den temporären Entwurf mindestens 15 Minuten unter Lastwechseln. Die Obergrenze des Entwurfs ist der Takt der besten WGP-Maske. Unter dem Starttakt gelten die TT-Standardpunkte. Die Testdatei liegt unter `/var/lib/bc250-cu-autotest/state.draft.toml`. Nach normalem Abschluss sind Ausgangsmaske und TT wiederhergestellt. Die Original-TOML bleibt während des Tests unangetastet.
 5. Prüfe **14**. Für den eigenständigen GPU-Lauf gilt Folgendes. Nur **10** mit Bestätigung ersetzt die TOML und startet TT neu. Die Tabelle der Stützpunkte wird neu geschrieben, Kommentare darin können entfallen. Die WGP-Maske wird separat bestätigt. Nach einem Kombitest setzen **15** und **17** die geprüfte Kurve voraus. Für den Rückweg gegebenenfalls zuerst **18**, dann **16** und **11** verwenden. Der Rückweg prüft die Sicherung und verweigert das Überschreiben nachträglicher manueller Änderungen.
 
@@ -497,7 +497,7 @@ Beende laufende Tests. Sichere benötigte Ergebnisse und schließe eine gewünsc
 
 ## Prüfstand · 02.01.2027
 
-**Sicherheitsupdate Beta 0.51** · Bei Strg+C wartet der Manager auf das Ende der Lastprozesse. Nach einem Stopp verhindert die Startsperre eine verspätete CPU-Last. Die Temperaturprüfung bleibt bei der GPU- und TT-Rückstellung aktiv. Ein VID-Lesefehler verhindert die Rückstellung der Linux-Taktgrenzen nicht mehr. Scheitert dagegen das Schreiben der CPU-Kurve, bleibt die niedrigere Taktgrenze bis zur Klärung bestehen. Bei ausgefallenen Sensoren fehlt der Temperaturnachweis. Nach einer Sperre zuerst **9** prüfen. Ein Systemstillstand kann die Rückstellung verhindern.
+**Beta 0.52** · Die GPU-Tests gehen bis 2000 MHz. Die Feinsuche arbeitet in 5-mV-Schritten. Vulkan und OpenGL liefern synthetische Vergleichswerte. Die Bildrate im Spiel kann abweichen. Bei Strg+C wartet der Manager auf das Ende der Lastprozesse. Nach einem Stopp verhindert die Startsperre eine verspätete CPU-Last. Die Temperaturprüfung bleibt bei der GPU- und TT-Rückstellung aktiv. Ein VID-Lesefehler verhindert die Rückstellung der Linux-Taktgrenzen nicht mehr. Scheitert dagegen das Schreiben der CPU-Kurve, bleibt die niedrigere Taktgrenze bis zur Klärung bestehen. Bei ausgefallenen Sensoren fehlt der Temperaturnachweis. Nach einer Sperre zuerst **9** prüfen. Ein Systemstillstand kann die Rückstellung verhindern.
 
 Menü **10** richtet vor dem Schreiben der eigenen Kurve den Dienst `bc250-autotest-recover.service` ein. TT benötigt diesen Dienst bei jedem Start. Er prüft die Sicherung und stellt bei unterbrochener Installation nur den unveränderten eigenen Entwurf zurück. Bei fehlgeschlagener Vorprüfung kann TT nicht starten. Keine Last starten und die Sicherung prüfen. **11** entfernt die Schutzdienste erst nach geprüfter Rücknahme.
 

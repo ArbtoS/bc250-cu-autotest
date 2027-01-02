@@ -115,6 +115,7 @@ class Watch:
         self.process = None
         self.cpu_process = None
         self.cpu_reader = None
+        self.gpu_reader = None
         self.cpu_warm=threading.Event()
         self.error = None
         self.last = 0
@@ -263,6 +264,11 @@ class Watch:
                 os.killpg(proc.pid,signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        reader=self.gpu_reader
+        if reader:
+            freq,mv=reader()
+            if mv is not None:
+                self.stats["gpu_mv_max"]=max(mv,self.stats.get("gpu_mv_max",0))
         reader=self.cpu_reader
         if reader:
             self.stats["cpu_vid_max"]=max(reader(),self.stats.get("cpu_vid_max",0))

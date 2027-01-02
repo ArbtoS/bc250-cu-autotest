@@ -215,7 +215,7 @@ class Checks(unittest.TestCase):
         data=json.loads(self.path.read_text())
         self.assertEqual(data["peak_result"]["mhz"],1700)
         self.assertEqual(data["best"]["mhz"],1650)
-        self.assertIn("dynamic/1650/840",data["probes"])
+        self.assertIn("dynamic/1650/835",data["probes"])
         linux.validated_draft(board,data,self.path)
 
     def test_clock_backoff(self):

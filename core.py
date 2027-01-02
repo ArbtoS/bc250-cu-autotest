@@ -5,8 +5,9 @@ import os
 import time
 from pathlib import Path
 
-VERSION = "Beta 0.51"
-CLOCKS = [1500, 1600, 1700, 1850, 2000]
+VERSION = "Beta 0.52"
+MAX_GPU = 2000  # MHz, Obergrenze für Test und Freigabe auf allen Boards
+CLOCKS = [1500, 1600, 1700, 1850, MAX_GPU]
 FAIL_LIMIT = 3  # aufeinanderfolgende Rechenfehler, dann keine weitere Kombination starten
 LIMITS = [90, 85]  # CPU und GPU Edge in °C
 # Mindestdauer der ALU-Last in Sekunden. Im Abschlusstest laufen beide Pipelines wiederholt.
@@ -410,6 +411,8 @@ class Demo:
         self.set(self.original)
 
     def test(self, row, duration):
+        if row["phase"] in ("baseline","search","reserve","dynamic") and "mv" in row:
+            row["measured_mv"]=row["mv"]
         if row["phase"]=="search":
             from curve import baseline,reference_raw
             return dict(errors=int(row["mv"]<=baseline(self.raw,row["mhz"])-30))

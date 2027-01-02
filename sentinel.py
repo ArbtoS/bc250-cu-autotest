@@ -239,6 +239,10 @@ def monitor(kind,digest,limits,target):
             try:
                 if locked:
                     raise Stop("unclean shutdown / 26")
+                raw=hw.CONFIG.read_bytes()
+                if hashlib.sha256(raw).hexdigest()!=digest:
+                    raise Stop("TT digest")
+                board.monitor_tt(raw)
                 board.guard()
                 cursor=board.cursor()
                 atomic(mark,stamp().encode())

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 import runs
 import supervisor
-from core import CLOCKS, LIMITS, NAMES, VERSION, Demo, Session, Stop, atomic, hidden, mask
+from core import MAX_GPU, CLOCKS, LIMITS, NAMES, VERSION, Demo, Session, Stop, atomic, hidden, mask
 
 DE = os.getenv("LANG","").startswith("de")
 DEMO = Path(".simulation.json")
@@ -147,7 +147,7 @@ def plan_for(args):
         raise Stop(f"--minutes {minimum}..{runs.MAX_MINUTES}")
     clocks = args.clocks or (CLOCKS if args.action in ("full","all","tune") else CLOCKS[:1])
     if (not clocks or clocks!=sorted(set(clocks)) or clocks[0]!=1500
-            or clocks[-1]>2000 or not 1<=args.cpu<=90 or not 1<=args.gpu<=85):
+            or clocks[-1]>MAX_GPU or not 1<=args.cpu<=90 or not 1<=args.gpu<=85):
         raise Stop("MHz 1500 … 2000 / CPU 1–90 / GPU 1–85")
     single = None
     if args.action=="single":

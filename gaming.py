@@ -80,8 +80,8 @@ def estimate(plan,clocks):
     stages=len(clocks)
     minimum=stages*(SOAK["full"]+SECONDS["full"]+FRAME_SECONDS*2)
     if plan.get("tune"):
-        from curve import PROBE,RECHECK,DYNAMIC
-        minimum+=stages*(PROBE*3+RECHECK)+plan.get("seconds",DYNAMIC)
+        from curve import PROBE,RECHECK,DYNAMIC,STEP,DEPTH
+        minimum+=stages*(PROBE*(1+DEPTH//STEP)+RECHECK)+plan.get("seconds",DYNAMIC)
         if plan.get("total"):
             minimum+=SOAK["full"]
     if plan.get("suite"):

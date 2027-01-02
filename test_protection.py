@@ -161,6 +161,7 @@ class Protection(unittest.TestCase):
         config=self.folder/"tt"
         config.write_bytes(b.raw)
         b.temperatures=lambda:dict(cpu=55,gpu=45)
+        b.monitor_tt=Mock()
         b.journal=Mock(side_effect=Stop("CRASH"))
         def restore(*_):
             self.assertFalse(b.watch.done.is_set())
